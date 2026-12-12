@@ -1621,7 +1621,7 @@ const CHALLENGE_METRICS = {
   kills: 'kills', hero_kills: 'kills pa hjaltar', deaths: 'deaths (op <=)', assists: 'assists',
   // Farm & ekonomi
   last_hits: 'last hits', denies: 'denies', gold_per_min: 'GPM', xp_per_min: 'XPM',
-  net_worth: 'natvarde (guld) totalt', gold_spent: 'spenderat guld',
+  net_worth: 'natvarde vid MATCHENS SLUT (ungefar GPM x matchminuter — inte ett tidigt varde)', gold_spent: 'spenderat guld',
   neutral_kills: 'djungelcreeps dodade', ancient_kills: 'ancient-creeps dodade', level: 'hjaltniva',
   // Skada & objectives
   hero_damage: 'hero damage totalt', tower_damage: 'tower damage totalt', hero_healing: 'healing totalt',
