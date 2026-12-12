@@ -1902,6 +1902,14 @@ async function generateStrategy() {
       pWrap.appendChild(imgBox);
       pWrap.appendChild(heroNameEl);
       pWrap.appendChild(playerNameEl);
+      // RESERV: reservhjalten under spelarnamnet
+      if(RESERV_ENABLED && reservDraft[p.name]) {
+        var rsvGen = document.createElement('div');
+        rsvGen.style.cssText = 'font-size:9px;color:var(--text-dim);opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        rsvGen.textContent = 'reserv: ' + reservDraft[p.name];
+        rsvGen.title = 'Reserv om ' + (heroName || 'forstavalet') + ' bannas eller tas: ' + reservDraft[p.name];
+        pWrap.appendChild(rsvGen);
+      }
       portraitRow.appendChild(pWrap);
     });
     // Strategy text (byggs EFTER hero-reveal, inte innan)
