@@ -2047,7 +2047,16 @@ async function generateChallengesForMatch(matchId) {
   if (jsonStart === -1 || jsonEnd === -1) throw new Error('Ogiltigt utmaningssvar fran AI');
   const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
 
+  // LAN: nivaerna satts av servern — AI:n hoppar ibland over levels/op, fyll i sa utmaningen inte kastas
+  if (basicOnly) (parsed.challenges || []).forEach(c => {
+    if (!c || !CHALLENGE_CALIBRATED[c.metric]) return;
+    if (!Array.isArray(c.levels) || c.levels.length !== 3) c.levels = [0, 0, 0];
+    c.op = CHALLENGE_CALIBRATED[c.metric].lowerBetter ? '<=' : '>=';
+  });
   let valid = (parsed.challenges || []).filter(c => c && aliases.includes(c.alias) && validChallengeShape(c));
+  const droppedAliases = aliases.filter(a => !(parsed.challenges || []).some(c => c && c.alias === a));
+  const invalidCh = (parsed.challenges || []).filter(c => !(c && aliases.includes(c.alias) && validChallengeShape(c)));
+  if (droppedAliases.length || invalidCh.length) console.log('[Utmaning] Saknas i AI-svaret: ' + droppedAliases.join(', ') + ' | ogiltiga: ' + JSON.stringify(invalidCh).slice(0, 400));
   if (!valid.length) throw new Error('Inga giltiga utmaningar i AI-svaret');
 
   // Upprepning trots forbudet -> ETT kort omforsok for just de spelarna; misslyckas det behalls originalet
@@ -2082,6 +2091,16 @@ async function generateChallengesForMatch(matchId) {
       }
       return null;
     }))).filter(Boolean);
+    // Garanti: varje spelare i draften far en utmaning (testgenerering 2026-12-12 tappade en spelare
+    // tva ganger). Saknas nagon byggs en av servern: forsta takt-matt hen inte haft nyligen.
+    for (const a of aliases) {
+      if (valid.some(c => c.alias === a)) continue;
+      for (const m of ['gold_per_min', 'xp_per_min', 'assists_p10', 'last_hits_p10', 'kills_p10', 'hero_damage_pm']) {
+        if (forbidden[a].includes(m)) continue;
+        const alt = await finalizeLanChallenge({ alias: a, text: '', metric: m, levels: [0, 0, 0] }, draft[a], players).catch(() => null);
+        if (alt) { valid.push(alt); console.log('[Utmaning] ' + a + ' saknades i AI-svaret — servern satte ' + m); break; }
+      }
+    }
     if (!valid.length) throw new Error('Inga utmaningar kunde kalibreras');
   }
 
