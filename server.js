@@ -512,6 +512,38 @@ async function heroNameToIdMap() {
   return map;
 }
 
+// Kalibreringsdata for utmaningar: OpenDotas percentiler per hjalte (/benchmarks).
+// Utan dem gissade AI:n vilt (2026-12-12: "6000 hero damage" pa Bristleback dar medianen
+// ar ~700/min, dvs ~28 000 pa en 40-minutersmatch). Cachas per hjalte; fel -> utelamnas.
+const _heroBenchCache = {};
+async function heroBenchmarkLine(heroName) {
+  try {
+    const ids = await heroNameToIdMap();
+    const id = ids[String(heroName || '').toLowerCase()];
+    if (!id) return null;
+    if (!_heroBenchCache[id]) {
+      const r = await fetch('https://api.opendota.com/api/benchmarks?hero_id=' + id);
+      if (!r.ok) return null;
+      _heroBenchCache[id] = (await r.json()).result;
+    }
+    const res = _heroBenchCache[id] || {};
+    const at = (arr, p) => { const x = (arr || []).find(e => e.percentile === p); return x ? Number(x.value) : null; };
+    const fmt = v => v == null ? '?' : (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 100) / 100);
+    return Object.keys(res).map(k => k + ' ' + [0.5, 0.8, 0.95].map(p => fmt(at(res[k], p))).join('/')).join('; ');
+  } catch (e) { return null; }
+}
+async function challengeBenchmarkBlock(pairs) {
+  const lines = (await Promise.all(pairs.map(async ([alias, hero]) => {
+    const l = await heroBenchmarkLine(hero);
+    return l ? '- ' + alias + ' (' + hero + '): ' + l : null;
+  }))).filter(Boolean);
+  if (!lines.length) return '';
+  return '\n\nKALIBRERINGSDATA (OpenDota, riktiga pub-matcher per hjalte, varden for percentil 50/80/95; *_per_min ar PER MINUT, tower_damage ar totalt per match):\n'
+    + lines.join('\n')
+    + '\nAnvand dem for nivaerna: niva 1 ungefar vid p50 (hjaltens median), niva 2 vid p80, niva 3 vid p95 eller hogre — omraknat till den matchlangd planen pekar pa (per-minut-varde x forvantade minuter). '
+    + 'For metrics dar LAGRE ar battre (deaths) ar skalan omvand: niva 3 ska vara langt under medianen. For metrics utan data har: resonera i samma anda och gissa aldrig lagt.';
+}
+
 let _gsiHeroNameCache = null;
 async function heroInternalNameMap() {
   if (_gsiHeroNameCache) return _gsiHeroNameCache;
@@ -1254,7 +1286,11 @@ app.post('/api/overlay-capture', async (req, res) => {
     if (merged.ok && !result.ok) console.log('[capture] full avlasning via bast-per-slot:', JSON.stringify(merged.heroes));
 
     if (!heroesToUse) {
-      if (tipsEnabled(p, 'itemTipsEnabled')) pushOverlay(p.name, 'itemtips', 'Itemtips', 'Kunde bara lasa av ' + confident.length + '/5 fiendehjaltar sakert — fyll i dem manuellt i Playbook.');
+      // Bara nar spelarens alla forsok ar slut — tidigare kom notisen efter forsta
+      // misslyckade bilden (svart overgang/skymd skarm) fast nasta forsok lyckades.
+      const capSt = gsiCaptureState.byAlias[p.name];
+      const outOfTries = !capSt || capSt.attempts >= GSI_CAPTURE_MAX_ATTEMPTS;
+      if (outOfTries && tipsEnabled(p, 'itemTipsEnabled')) pushOverlay(p.name, 'itemtips', 'Itemtips', 'Kunde bara lasa av ' + confident.length + '/5 fiendehjaltar sakert — fyll i dem manuellt i Playbook.');
       rec.outcome = 'for fa sakra slots (' + confident.length + '/5) — bad om manuell ifyllnad';
       return res.json({ ok: false, reason: merged.reason, confident, heroes: merged.heroes, slots: merged.slots });
     }
@@ -1818,6 +1854,7 @@ async function generateChallengesForMatch(matchId) {
       : 'inga tidigare utmaningar');
   }).join('\n');
 
+  const benchTxt = await challengeBenchmarkBlock(aliases.map(a => [a, draft[a]]));
   const prompt = 'Du ar utmaningsgeneratorn for en Dota 2-LAN-kvall. Laget har fatt en hemlig strategi och varje spelare en roll. '
     + 'Skapa EN personlig utmaning per spelare, anpassad efter spelarens hjalte och roll i strategin. '
     + 'Utmaningen ska vara matbar via OpenDota-statistik och REALISTISK for rollen: en support ska fa ward/assist/stun-utmaningar, '
@@ -1838,7 +1875,7 @@ async function generateChallengesForMatch(matchId) {
     + '\n\nVARIATION (viktigt — samma utmaning varje match ar trakigt): spelarna spelar ofta samma hjalte. Ge ALDRIG en spelare en metric/item som star under FORBJUDET nu. '
     + 'Valj helst ur spelarens frascha kategorier. Det finns manga satt att utmana samma hjalte — hela menyn ar tillganglig, inte bara hjaltens mest uppenbara item eller stat. '
     + 'Gor varje utmaning till ett litet personligt uppdrag som kanns kul att jaga: konkret, lite kaxig, garna med hjaltens kansla eller en nick till spelarens forra utmaning (siffror bara enligt regeln nedan).'
-    + '\nHISTORIK PER SPELARE:\n' + historyTxt
+    + '\nHISTORIK PER SPELARE:\n' + historyTxt + benchTxt
     + '\n\nDRAFT (spelare -> hjalte): ' + JSON.stringify(draft)
     + '\nSTRATEGI (roller och plan): ' + (match.currentStrategy || match.strategy || '').slice(0, 1500)
     + '\n\nSvara ENDAST med JSON, ingen markdown. "text" = kort slagkraftig utmaningstext pa svenska, max 12 ord.' + CHALLENGE_TEXT_RULE
@@ -1901,6 +1938,7 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
       : reason === 'eget'
         ? 'Spelaren valde SJALV en hjalte utanfor planen (varken forstaval eller reserv). Rollen kan ha andrats: bedom rollen utifran vad hjalten faktiskt brukar spela, inte enbart rollen strategin gav. '
         : 'Spelarens planerade hjalte bannades/togs och ersattes. ';
+    const benchTxt = await challengeBenchmarkBlock([[alias, newHero]]);
     const prompt = 'Du ar utmaningsgeneratorn for en Dota 2-LAN-kvall. En spelares hjalte har just bytts mitt i draften. ' + why + '\n\n'
       + 'HUVUDREGEL: sa FA utmaningar som mojligt ska andras — spelaren har redan sett sin utmaning. '
       + 'NUVARANDE UTMANING: ' + oldChTxt + '\n'
@@ -1919,6 +1957,7 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
       + '\n4) ITEM-TIMING (kop fore minut): {"metric":"item_timing","item":"nyckel","op":"<=","levels":[m1,m2,m3]} (minuter, fallande) — powerspike-item for hjalten. Item-meny: ' + JSON.stringify(CHALLENGE_ITEMS)
       + '\nop-regler: "<=" for deaths/buybacks/life_state_dead OCH alltid for item_timing, annars ">=".'
       + '\n"levels" ordnas niva 1 -> niva 3. For op ">=" ska vardena STIGA; for op "<=" ska de SJUNKA.'
+      + benchTxt
       + '\n\nSPELARE: ' + alias + '\nNY HJALTE: ' + newHero
       + '\nSTRATEGI (roller och plan): ' + (match.currentStrategy || match.strategy || '').slice(0, 1500)
       + '\n\nSvara ENDAST med JSON, ingen markdown. Antingen {"keep":true}, eller en ny utmaning dar "text" = kort slagkraftig svenska, max 12 ord.' + CHALLENGE_TEXT_RULE
@@ -2383,6 +2422,111 @@ app.get('/api/matches/:id/opendota-candidates', async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// Lankar en Playbook-match till en OpenDota-match: resultat + utmaningsutfall (muterar match,
+// anroparen skriver). null = ingen kand spelare i OpenDota-matchen (fel match-id).
+// Delas av knappen (PUT link-opendota) och den automatiska lankningen vid matchslut.
+async function linkMatchToOpenDota(match, odMatch, openDotaMatchId, players) {
+  const accountToAlias = {};
+  players.forEach(p => playerAccountIds(p).forEach(id => { accountToAlias[id] = p.name; }));
+  const draft = match.currentDraft || match.draft || {};
+  const heroNameToId = await heroNameToIdMap();
+  const heroIds = {};
+  for (const [alias, heroName] of Object.entries(draft)) {
+    const id = heroNameToId[String(heroName).toLowerCase()];
+    if (id != null) heroIds[alias] = id;
+  }
+  const scoreResult = scoreOpenDotaMatch(odMatch, accountToAlias, heroIds);
+  if (!scoreResult) return null;
+  match.openDotaMatchId = String(openDotaMatchId);
+  match.matchResult = scoreResult.ourResult;
+  match.matchConfidence = scoreResult.confidence;
+  // Utvardera + persistera utmaningsutfallet direkt (best-effort med den data vi har)
+  applyChallengeResults(match, odMatch, players);
+  return scoreResult;
+}
+
+// ── AUTOMATISK LANKNING VID MATCHSLUT (LAN: ~5 min mellan matcher) ─────────
+// Nar GSI rapporterar POST_GAME for en spelare i den aktuella planen hamtas matchen
+// fran OpenDota (grunddata fanns 18 s efter slut, uppmatt 2026-12-12), lankas, och
+// varje spelare far sitt utmaningsutfall i overlayn. Sedan vantar vi in OpenDotas
+// parsning (wards, stuns, item-tider, timeline) och raknar om + visar resten.
+// Ingen knapp behovs; knappen finns kvar som reserv. Kors en gang per match+id.
+const autoLinkStarted = new Set();
+const AUTO_LINK_BASIC_TRIES = 40;      // x15 s = 10 min
+const AUTO_LINK_PARSE_TRIES = 45;      // x2 min = 90 min
+function scheduleAutoLink(matchId, odId, steamid64) {
+  const key = matchId + '|' + odId;
+  if (autoLinkStarted.has(key)) return;
+  autoLinkStarted.add(key);
+  autoLinkMatch(matchId, odId, steamid64).catch(e => console.error('[auto-lank] fel:', e.message));
+}
+async function fetchOpenDotaMatch(odId) {
+  try {
+    const r = await fetch('https://api.opendota.com/api/matches/' + odId);
+    if (!r.ok) return null;
+    const j = await r.json();
+    return j && Array.isArray(j.players) && j.players.length ? j : null;
+  } catch (e) { return null; }
+}
+function pushChallengeOutcomes(match, players, notified) {
+  (match.challengeResults || []).forEach(r => {
+    if (!r.matched || r.actual == null || notified.has(r.alias)) return;
+    const ch = (match.challenges || []).find(c => c.alias === r.alias);
+    if (!ch) return;
+    notified.add(r.alias);
+    if (!tipsEnabled(players.find(pl => pl.name === r.alias), 'challengeTipsEnabled')) return;
+    const verdict = r.level >= 1 ? 'Klarad: niva ' + r.level + ' av ' + r.maxLevel + '!' : 'Inte klarad den har gangen.';
+    pushOverlay(r.alias, 'challenge-result', 'Din utmaning', ch.text + '\n' + verdict + ' (' + challengeTargetLabel(ch) + ', du fick ' + r.actual + ')', 20000);
+  });
+}
+async function autoLinkMatch(matchId, odId, steamid64) {
+  const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+  const alias = await findAliasBySteamId64(steamid64);
+  let matches = await readMatches();
+  let match = matches.find(m => m.id === matchId);
+  if (!match || !alias) return;
+  if (Date.now() - new Date(match.createdAt).getTime() > 4 * 60 * 60 * 1000) { console.log('[auto-lank] Hoppar over — match ' + matchId + ' ar aldre an 4 h'); return; }
+  if (!(alias in (match.currentDraft || match.draft || {}))) { console.log('[auto-lank] Hoppar over — ' + alias + ' finns inte i planen for ' + matchId); return; }
+  if (match.openDotaMatchId && String(match.openDotaMatchId) !== String(odId)) { console.log('[auto-lank] Hoppar over — ' + matchId + ' ar redan lankad till ' + match.openDotaMatchId); return; }
+  console.log('[auto-lank] Matchslut for ' + matchId + ' (OpenDota ' + odId + ') via ' + alias + ' — hamtar');
+
+  let od = null;
+  for (let i = 0; i < AUTO_LINK_BASIC_TRIES && !od; i++) { od = await fetchOpenDotaMatch(odId); if (!od) await sleepMs(15000); }
+  if (!od) { console.log('[auto-lank] Gav upp — OpenDota hade inte ' + odId + ' efter 10 min'); return; }
+
+  const players = await readPlayers();
+  const notified = new Set();
+  matches = await readMatches();
+  match = matches.find(m => m.id === matchId);
+  if (!match) return;
+  if (!match.openDotaMatchId) {
+    const sr = await linkMatchToOpenDota(match, od, odId, players);
+    if (!sr) { console.log('[auto-lank] Ingen kand spelare i OpenDota-matchen ' + odId + ' — lankar inte'); return; }
+  } else {
+    applyChallengeResults(match, od, players); // t.ex. pub-matcher som redan bar sitt id
+  }
+  await writeMatches(matches);
+  console.log('[auto-lank] ' + matchId + ' lankad till ' + odId + ' (' + (match.matchResult || '?') + ', parsad: ' + !!od.version + ')');
+  pushChallengeOutcomes(match, players, notified);
+  if (od.version) return;
+
+  requestOpenDotaParse(odId);
+  for (let i = 0; i < AUTO_LINK_PARSE_TRIES; i++) {
+    await sleepMs(120000);
+    const od2 = await fetchOpenDotaMatch(odId);
+    if (!od2 || !od2.version) continue;
+    matches = await readMatches();
+    match = matches.find(m => m.id === matchId);
+    if (!match) return;
+    applyChallengeResults(match, od2, players);
+    await writeMatches(matches);
+    console.log('[auto-lank] ' + matchId + ' parsad — utmaningsutfall uppdaterade');
+    pushChallengeOutcomes(match, players, notified);
+    return;
+  }
+  console.log('[auto-lank] ' + odId + ' blev inte parsad inom 90 min');
+}
+
 app.put('/api/matches/:id/link-opendota', async (req, res) => {
   try {
     const openDotaMatchId = String(req.body.openDotaMatchId || '');
@@ -2396,23 +2540,8 @@ app.put('/api/matches/:id/link-opendota', async (req, res) => {
     const odMatch = await odRes.json();
 
     const players = await readPlayers();
-    const accountToAlias = {};
-    players.forEach(p => playerAccountIds(p).forEach(id => { accountToAlias[id] = p.name; }));
-    const draft = match.currentDraft || match.draft || {};
-    const heroNameToId = await heroNameToIdMap();
-    const heroIds = {};
-    for (const [alias, heroName] of Object.entries(draft)) {
-      const id = heroNameToId[String(heroName).toLowerCase()];
-      if (id != null) heroIds[alias] = id;
-    }
-    const scoreResult = scoreOpenDotaMatch(odMatch, accountToAlias, heroIds);
+    const scoreResult = await linkMatchToOpenDota(match, odMatch, openDotaMatchId, players);
     if (!scoreResult) return res.status(400).json({ error: 'Ingen kand spelare hittades i den har OpenDota-matchen — troligen fel match-id.' });
-
-    match.openDotaMatchId = openDotaMatchId;
-    match.matchResult = scoreResult.ourResult;
-    match.matchConfidence = scoreResult.confidence;
-    // Utvardera + persistera utmaningsutfallet direkt (best-effort med den data vi har)
-    applyChallengeResults(match, odMatch, players);
     await writeMatches(matches);
     // Be OpenDota parsa sa parsade-only-metrics blir tillgangliga; klienten uppdaterar snapshotten nar parsningen ar klar
     requestOpenDotaParse(openDotaMatchId);
@@ -2648,6 +2777,12 @@ let gsiCaptureState = { matchId: null, done: false, byAlias: {} };
 // lag (blandad scrim) matar in VART lag som "fiender" i samma hink.
 let gsiCaptureAccum = { matchId: null, bySide: {} };
 const GSI_CAPTURE_MAX_ATTEMPTS = 8; // per spelare; hojt fran 3 (2026-07-26): en osaker slot fladdrade och gav upp for tidigt
+// Forsta bilden i PRE_GAME var svart (overgang fran lagpresentationen, 2026-12-12) —
+// vanta GSI_CAPTURE_PREGAME_DELAY_MS in i PRE_GAME innan forsta begaran, och fraga
+// sedan var GSI_CAPTURE_RETRY_MS (skymd skarm o.d. loser sig ofta pa sekunder).
+const GSI_CAPTURE_PREGAME_DELAY_MS = 6000;
+const GSI_CAPTURE_RETRY_MS = 12000;
+let gsiPregameAt = { matchId: null, at: 0 };
 const GSI_CAPTURE_COLLECT_MS = 8000; // deltraff (3-4/5) vantar sa har lange pa fler skarmar innan den genererar; full 5/5 genererar direkt
 // RESERV: reservhjalte per spelare (TODO.md). Satt false for att stanga av helt —
 // allt som hor till funktionen ar markerat med RESERV (har, index.html och tv.html).
@@ -2790,6 +2925,12 @@ app.post('/api/gsi', async (req, res) => {
     if (enteringHeroSelection) gsiSeenUnavailable = new Set();
 
     diag.gsi(body.player && body.player.steamid, state, body.map && body.map.matchid);
+
+    // Matchslut -> lanka automatiskt och visa utmaningsutfallen (se autoLinkMatch)
+    if (state === 'DOTA_GAMERULES_STATE_POST_GAME' && body.map && body.map.matchid && body.map.matchid !== '0'
+        && body.player && body.player.steamid && serverStatus.latestMatchId) {
+      scheduleAutoLink(serverStatus.latestMatchId, String(body.map.matchid), body.player.steamid);
+    }
 
     const myTeam = body.player && body.player.team_name; // 'radiant' | 'dire'
     const draft = body.draft;
@@ -2951,7 +3092,11 @@ app.post('/api/gsi', async (req, res) => {
           const capAlias = await findAliasBySteamId64(body.player.steamid);
           if (capAlias) {
             const st = gsiCaptureState.byAlias[capAlias] || (gsiCaptureState.byAlias[capAlias] = { lastReq: 0, attempts: 0 });
-            if (st.attempts < GSI_CAPTURE_MAX_ATTEMPTS && Date.now() - st.lastReq > 20000) {
+            if (state === 'DOTA_GAMERULES_STATE_PRE_GAME' && gsiPregameAt.matchId !== serverStatus.latestMatchId) {
+              gsiPregameAt = { matchId: serverStatus.latestMatchId, at: Date.now() };
+            }
+            const settled = state !== 'DOTA_GAMERULES_STATE_PRE_GAME' || Date.now() - gsiPregameAt.at >= GSI_CAPTURE_PREGAME_DELAY_MS;
+            if (settled && st.attempts < GSI_CAPTURE_MAX_ATTEMPTS && Date.now() - st.lastReq > GSI_CAPTURE_RETRY_MS) {
               st.lastReq = Date.now(); // satt direkt sa tata payloads inte dubblar requesten
               st.attempts++;
               pushOverlay(capAlias, 'capture-request', '', '');

@@ -41,6 +41,12 @@ ipcMain.handle('dhs-capture-top-strip', async () => {
     if (!src || src.thumbnail.isEmpty()) { olog('TOPBAR-bild: ingen skarmkalla/tom bild (' + sources.length + ' kallor)'); return null; }
     const stripH = Math.max(60, Math.round(size.width * 80 / 1919)); // samma proportion som servern raknar med
     const strip = src.thumbnail.crop({ x: 0, y: 0, width: size.width, height: stripH });
+    // Svart bild (overgang/laddning) skickas inte — servern fragar igen strax
+    const bmp = strip.toBitmap(); // BGRA
+    let sum = 0, n = 0;
+    for (let i = 0; i < bmp.length; i += 4 * 97) { sum += bmp[i] + bmp[i + 1] + bmp[i + 2]; n += 3; }
+    const mean = n ? sum / n : 0;
+    if (mean < 8) { olog('TOPBAR-bild svart (ljus ' + mean.toFixed(1) + ') — skickas inte, ' + saveShot('topbar-svart', strip)); return null; }
     olog('TOPBAR-bild tagen ' + size.width + 'x' + stripH + ' (skarm ' + size.width + 'x' + size.height + ', skala ' + disp.scaleFactor + ') -> ' + saveShot('topbar', strip));
     return strip.toPNG().toString('base64');
   } catch (e) {
