@@ -81,6 +81,10 @@ men har kända svagheter: felläsningar, bara 16:9. Ban-logg-OCR är olöst — 
 `install-realtime-logger.ps1` (ta bort med `-Remove`) installerar två Windows-uppgifter:
 - **DHS realtime-logger** (`realtime-logger.ps1`): under en match läser den server-id ur `console.log` och
   frågar GetRealtimeStats var 15:e s. Nyckeln läses från användarvariabeln `STEAM_API_KEY` (satt, fungerar).
+  Den följer också varje match-id mot OpenDota (även efter att Dota stängts) och skriver i `opendota.txt` hur
+  många minuter efter matchens slut GRUNDDATA resp. PARSAD data fanns. Viktigt för LAN:et: bara ~5 min mellan
+  matcher, så utmaningsutfallen måste komma fram direkt (beslut om lösning väntar på dessa siffror).
+  Jämförelse utan egen match: `node ..\lanstrat-tools\od-latency.js` mäter samma sak på Steams topp-pubbar.
 - **DHS gsi-logger** (`gsi-logger.js`, port 3399 + `cfg/gamestate_integration/gamestate_integration_dhslogg.cfg`):
   loggar NÄR spelarens egen hjälte dyker upp i GSI:s hero-block och om den syns redan vid hovring.
 Allt hamnar i `Skrivbord\dhs-realtime-test\<datum>\` (`logg.txt`, `gsi.txt`, JSON-dumpar).
