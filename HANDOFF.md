@@ -95,5 +95,7 @@ Allt hamnar i `Skrivbord\dhs-realtime-test\<datum>\` (`logg.txt`, `gsi.txt`, JSO
 ## Bra att veta
 - `/api/diag` på dhs27 visar de senaste avläsningsförsöken (i minnet, nollställs vid deploy).
 - Lokala tester mot AI:n: extrahera funktionerna ur server.js i ett testskript och läs `ANTHROPIC_API_KEY`
-  ur `..\lanstrat-dev\.env` — generera aldrig strategier på dhs27 för att testa (de räknas in i säsongen).
+  ur `..\lanstrat-dev\.env`. Det är OK att generera riktiga strategier på dhs27 för att testa: säsongens
+  historik där är påhittad och raderas före LAN:et (Oskar, 2026-12-12). Pusha varje ändring direkt till `dev`.
+  dhs27:s SITE_PASSWORD finns inte i den lokala `.env` (ger 401).
 - Testskript i `.cjs` om de deklarerar egna `__dirname`/`require` — annars tolkar Node dem som ES-moduler.
