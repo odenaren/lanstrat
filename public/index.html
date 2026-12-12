@@ -701,7 +701,7 @@ function repeatedNameWords(name, banned) {
 // Arketypen ar hemlig: ord som avslojar den (dess namn/etikett, inte vanliga Dota-ord som "gank"
 // eller "teamfight"). words = visas i prompten, re = kontrolleras i texten efter svaret.
 var ARCHETYPE_LEAKS = {
-  deathball:{words:['deathball'], re:/death[\s-]?ball/i},
+  deathball:{words:['deathball','dödsboll'], re:/death[\s-]?ball|dödsboll/i},
   snowball:{words:['snowball'], re:/snow[\s-]?ball/i},
   gank:{words:['Gank & Dominate'], re:/gank\s*(&|och|and)\s*dominat/i},
   teamfight:{words:['teamfight-strategi','teamfight-stil'], re:/team[\s-]?fight[\s-]?(strategi|stil|arketyp|plan)/i},
@@ -710,17 +710,17 @@ var ARCHETYPE_LEAKS = {
   lategame:{words:['Late Game Scaling'], re:/late[\s-]?game[\s-]?scaling/i},
   splitpush:{words:['splitpush'], re:/split[\s-]?push/i},
   chaos:{words:['chaos','kaos'], re:/chaos|kaos/i},
-  objective:{words:['Objective Control'], re:/objective[\s-]?control/i},
+  objective:{words:['Objective Control','objektkontroll'], re:/objective[\s-]?control|objekt[\s-]?kontroll/i},
   towerdive:{words:['Tower Dive Heavy'], re:/tower[\s-]?dive[\s-]?heavy/i},
-  global:{words:['Global Presence'], re:/global[\s-]?presence/i},
+  global:{words:['Global Presence','global närvaro'], re:/global[\s-]?presence|globala?\s+närvaro/i},
   magicimmune:{words:['Magic Immune-strategi'], re:/magic[\s-]?immune[\s-]?(strategi|stil|lag|plan|lineup)/i},
   roshan:{words:['Roshan & Aegis Timing','Aegis Timing'], re:/roshan\s*(&|och|and)\s*aegis|aegis[\s-]?timing/i},
-  vision:{words:['Vision & Info Warfare','info warfare'], re:/vision\s*(&|och|and)\s*info|info(rmation)?[\s-]?warfare/i},
+  vision:{words:['Vision & Info Warfare','info warfare','informationskrig'], re:/vision\s*(&|och|and)\s*info|info(rmation)?[\s-]?warfare|informationskrig/i},
   powerspike:{words:['Powerspike Rush'], re:/power[\s-]?spike[\s-]?rush/i},
-  counterdraft:{words:['counter-draft'], re:/counter[\s-]?draft/i},
+  counterdraft:{words:['counter-draft','kontradraft'], re:/counter[\s-]?draft|kontra[\s-]?draft/i},
   trilane:{words:['trilane'], re:/tri[\s-]?lane/i},
   buybackdenial:{words:['Buyback Denial'], re:/buyback[\s-]?denial/i},
-  smokechain:{words:['Smoke Timing Chain','smoke chain'], re:/smoke[\s-]?(timing[\s-]?)?chain/i},
+  smokechain:{words:['Smoke Timing Chain','smoke chain','smoke-kedja'], re:/smoke[\s-]?(timing[\s-]?)?(chain|kedja)/i},
   roleswap:{words:['role-swap','rollbyte'], re:/role[\s-]?swap|rollbyte/i},
   turtlecomeback:{words:['turtle','Turtle & Comeback'], re:/turtl/i}
 };
@@ -1739,6 +1739,9 @@ async function generateStrategy() {
     const briefMatch=cleanText.match(/KAPTENSBRIEFING_START\s*([\s\S]*?)\s*KAPTENSBRIEFING_END/);
     if(briefMatch){
       briefing=briefMatch[1].trim();
+      // Max 2 meningar (prompten ber om det men AI:n drar ibland over) — kaptenen laser hogt
+      var bSent = briefing.split(/(?<=[.!?])\s+/);
+      if(bSent.length > 2) briefing = bSent.slice(0, 2).join(' ');
       cleanText=cleanText.replace(/KAPTENSBRIEFING_START[\s\S]*?KAPTENSBRIEFING_END\s*/,'').trim();
     }
     // Extract English briefing (for TV)
