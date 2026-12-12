@@ -1631,9 +1631,55 @@ function validChallengeShape(c) {
   return !!CHALLENGE_METRICS[c.metric] || !!CHALLENGE_FLOAT_METRICS[c.metric];
 }
 
+// Utmaningstexten maste stamma med det som faktiskt mats (hant 2026-12-12: "minst 160 skada
+// per minut" med metric hero_damage TOTALT och nivaer 14000/21000/32000). Regeln ges till AI:n
+// (CHALLENGE_TEXT_RULE) och kontrolleras har: varje tal i texten maste vara niva 1-vardet
+// (eller `at`), "per minut" bara for per-minut-metrics, "%" bara for procent-metrics.
+const CHALLENGE_TEXT_RULE = ' "text" MASTE stamma med det som mats: samma enhet som metric (per minut ENDAST for gold_per_min/xp_per_min/actions_per_min, procent ENDAST for teamfight_participation/lane_efficiency_pct, annars totalt for hela matchen). Namner texten ett tal ska det vara exakt niva 1-vardet (levels[0]), for timeline far aven minuten "at" namnas.';
+const CHALLENGE_PER_MIN = ['gold_per_min', 'xp_per_min', 'actions_per_min'];
+const CHALLENGE_PCT = ['teamfight_participation', 'lane_efficiency_pct'];
+function challengeTextConsistent(c) {
+  const t = String(c.text).toLowerCase().replace(/(\d)[\s ](?=\d{3}\b)/g, '$1'); // "14 000" -> "14000"
+  const allowed = [Number(c.levels[0])];
+  if (typeof c.at === 'number') allowed.push(c.at);
+  const nums = (t.match(/\d+(?:[.,]\d+)?k?/g) || []).map(s => {
+    const n = parseFloat(s.replace(',', '.'));
+    return s.endsWith('k') ? n * 1000 : n;
+  });
+  if (nums.some(n => !allowed.some(a => Math.abs(a - n) < 1e-9))) return false;
+  if (/per min|\/ ?min|i minuten|varje minut/.test(t) && !CHALLENGE_PER_MIN.includes(c.metric)) return false;
+  if (/%|procent/.test(t) && !CHALLENGE_PCT.includes(c.metric)) return false;
+  return true;
+}
+// Svenska metric-etiketter laeses ur index.html (CHALLENGE_METRIC_LABELS) — samma ord som UI:t visar
+let _chLabelCache = null;
+function challengeLabels() {
+  if (_chLabelCache) return _chLabelCache;
+  const html = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+  const start = html.indexOf('var CHALLENGE_METRIC_LABELS = {');
+  const block = html.slice(start, html.indexOf('};', start));
+  const map = {};
+  for (const m of block.matchAll(/(\w+):'([^']+)'/g)) map[m[1]] = m[2];
+  _chLabelCache = map;
+  return map;
+}
+// Reservtext nar AI-texten inte stammer: byggs direkt ur metric + niva 1, kan aldrig motsaga matningen
+function challengeFallbackText(c) {
+  const label = challengeLabels()[c.metric] || c.metric;
+  const l0 = c.levels[0];
+  if (c.metric === 'item_timing') return 'Köp ' + (CHALLENGE_ITEMS[c.item] || c.item) + ' före minut ' + l0;
+  if (CHALLENGE_TIMELINE_METRICS[c.metric]) return 'Minst ' + l0 + ' ' + label + ' vid minut ' + c.at;
+  return (c.op === '<=' ? 'Max ' : 'Minst ') + l0 + (CHALLENGE_PCT.includes(c.metric) ? '% ' : ' ') + label;
+}
+
 // Bygg det lagrade utmaningsobjektet (behall bara typrelevanta extrafalt). value = niva 1 (bakatkompat).
 function buildChallengeRecord(c) {
-  const rec = { alias: c.alias, text: c.text, metric: c.metric, op: c.op, levels: c.levels, value: c.levels[0] };
+  let text = c.text;
+  if (!challengeTextConsistent(c)) {
+    text = challengeFallbackText(c);
+    console.log('[Utmaning] Text stammde inte med matningen for ' + c.alias + ': "' + c.text + '" -> "' + text + '"');
+  }
+  const rec = { alias: c.alias, text: text, metric: c.metric, op: c.op, levels: c.levels, value: c.levels[0] };
   if (c.metric === 'item_timing') rec.item = c.item;
   if (CHALLENGE_TIMELINE_METRICS[c.metric]) rec.at = c.at;
   return rec;
@@ -1732,7 +1778,7 @@ async function generateChallengesForMatch(matchId) {
     + '\n"levels" ordnas alltid niva 1 -> niva 3. For op ">=" ska vardena STIGA (niva 3 hogst); for op "<=" ska de SJUNKA (niva 3 lagst).'
     + '\n\nDRAFT (spelare -> hjalte): ' + JSON.stringify(draft)
     + '\nSTRATEGI (roller och plan): ' + (match.currentStrategy || match.strategy || '').slice(0, 1500)
-    + '\n\nSvara ENDAST med JSON, ingen markdown. "text" = kort slagkraftig utmaningstext pa svenska, max 12 ord:'
+    + '\n\nSvara ENDAST med JSON, ingen markdown. "text" = kort slagkraftig utmaningstext pa svenska, max 12 ord.' + CHALLENGE_TEXT_RULE
     + '\n{"challenges":[{"alias":"exakt spelarnamn ur draften","text":"...","metric":"...","op":">=","levels":[42,60,85]}]}';
 
   const text = (await callClaude(prompt, 1500)).replace(/```json|```/g, '').trim();
@@ -1795,7 +1841,7 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
       + '\n"levels" ordnas niva 1 -> niva 3. For op ">=" ska vardena STIGA; for op "<=" ska de SJUNKA.'
       + '\n\nSPELARE: ' + alias + '\nNY HJALTE: ' + newHero
       + '\nSTRATEGI (roller och plan): ' + (match.currentStrategy || match.strategy || '').slice(0, 1500)
-      + '\n\nSvara ENDAST med JSON, ingen markdown. Antingen {"keep":true}, eller en ny utmaning dar "text" = kort slagkraftig svenska, max 12 ord:'
+      + '\n\nSvara ENDAST med JSON, ingen markdown. Antingen {"keep":true}, eller en ny utmaning dar "text" = kort slagkraftig svenska, max 12 ord.' + CHALLENGE_TEXT_RULE
       + '\n{"text":"...","metric":"...","op":">=","levels":[42,60,85]}';
 
     const text = (await callClaude(prompt, 500)).replace(/```json|```/g, '').trim();
