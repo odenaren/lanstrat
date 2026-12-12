@@ -63,6 +63,32 @@ den (namnet/etiketten, inte vanliga Dota-ord som "gank"). Prompten förbjuder de
 Bara de meningarna skrivs om i ett kort extra anrop (~1 s); misslyckas det behålls originalet. Juli-datan:
 14/35 strategier hade sådana ord; testade omskrivningar på 4 av dem tog bort alla.
 
+
+## Riktig testmatch 2026-12-12 (match 9138671160, All Pick) — resultat
+
+- **Ban-OCR:** alla 9 bans korrekt inom 4 s; planerad hjälte bannad → reserven valdes, utmaningen byttes.
+- **Fiende-avläsning (topbar):** korrekt (verifierat mot OpenDota) men först 3:e bilden — 1:a svart
+  (övergång till PRE_GAME), 2:a skymd av ett annat fönster. Åtgärdat: väntar 6 s in i PRE_GAME, svarta
+  bilder skickas inte (overlay), nytt försök var 12 s, felnotisen visas först när alla försök är slut.
+- **Steam GetRealtimeStats:** 400 under HELA matchen → fungerar inte för vanliga matcher. Spåret är dött;
+  skärmavläsningen är rätt väg. (RESERV-funktionen ska alltså vara kvar.)
+- **GSI hero-id:** dyker upp vid KLICK (pick), inte vid hovring (Oskar, 2026-12-12). id kommer ~9 s före
+  namnet. → `followActualPick` kan börja redan i HERO_SELECTION på `hero.id` (ej byggt).
+- **OpenDota:** grunddata fanns 18 s efter Dotas POST_GAME. OpenDotas start_time+duration ligger ~4 min
+  före verkligt slut — mät alltid från Dotas egen POST_GAME-rad (loggern gör det nu).
+- **Auto-länkning (byggd):** GSI POST_GAME → servern hämtar OpenDota, länkar, räknar utmaningar och
+  pushar "Din utmaning … Klarad: nivå X" till overlayn; väntar sedan in parsning (2 min-intervall, 90 min)
+  och visar resten. Testad end-to-end mot dhs27.
+- **latestMatchId återställs vid serverstart** (senaste strat < 4 h). Tidigare glömde varje deploy
+  kvällens aktiva strat. Testad.
+- **Utmaningskalibrering:** "6000 hero damage" på Bristleback (median ~700/min). Prompterna får nu
+  OpenDota-percentiler per hjälte (`/benchmarks`): nivå 1 ≈ p50, 2 ≈ p80, 3 ≈ p95. Obs: percentilerna
+  kan ligga över DHS-nivån — justera om nivå 1 blir för svår.
+- **Itemtips:** hela planen som notis (30 s) till varje spelare; påminnelser utan minut; minuterna var
+  för tidiga (Oskar) → prompten ber om realistiska pub-tider. Jämför mot purchase_log när matchen parsats.
+- **Overlay** körs nu från den här klonen (dhsoverlay://-länken pekar hit) och loggar allt i
+  `Skrivbord\dhs-realtime-test\<datum>\overlay.txt` + `overlay-bilder\`.
+
 ## Pågående: motståndarhjältar utan skärmavläsning
 
 Nuvarande lösning (overlay → skärmdump av topbaren → template matching i `topbar-match.js`) fungerar

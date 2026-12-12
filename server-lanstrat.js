@@ -2476,7 +2476,7 @@ function pushChallengeOutcomes(match, players, notified) {
     notified.add(r.alias);
     if (!tipsEnabled(players.find(pl => pl.name === r.alias), 'challengeTipsEnabled')) return;
     const verdict = r.level >= 1 ? 'Klarad: niva ' + r.level + ' av ' + r.maxLevel + '!' : 'Inte klarad den har gangen.';
-    pushOverlay(r.alias, 'challenge-result', 'Din utmaning', ch.text + '\n' + verdict + ' (' + challengeTargetLabel(ch) + ', du fick ' + r.actual + ')', 20000);
+    pushOverlay(r.alias, 'challenge-result', 'Din utmaning', ch.text + '\n' + verdict + ' Du fick ' + r.actual + '.', 20000);
   });
 }
 async function autoLinkMatch(matchId, odId, steamid64) {
