@@ -1913,8 +1913,8 @@ async function generateStrategy() {
       // RESERV: reservhjalten under spelarnamnet
       if(RESERV_ENABLED && reservDraft[p.name]) {
         var rsvGen = document.createElement('div');
-        rsvGen.style.cssText = 'font-size:9px;color:var(--text-dim);opacity:.8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-        rsvGen.textContent = 'reserv: ' + reservDraft[p.name];
+        rsvGen.style.cssText = 'font-size:9px;line-height:1.2;color:var(--text-dim);opacity:.8;margin-top:2px;overflow-wrap:anywhere';
+        rsvGen.textContent = '↳ ' + reservDraft[p.name];
         rsvGen.title = 'Reserv om ' + (heroName || 'forstavalet') + ' bannas eller tas: ' + reservDraft[p.name];
         pWrap.appendChild(rsvGen);
       }
