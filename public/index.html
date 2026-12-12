@@ -1578,17 +1578,30 @@ async function generateStrategy() {
     { id:'turtlecomeback', instruction:'Spela TURTLE & COMEBACK. Utga fran att ni hamnar i underlage - planen ar att OVERLEVA det, inte undvika det. Ge upp mark medvetet, forsvara high ground, deny torn och creeps, och neka fienden de kills och byggnader de behover for att stanga matchen. Vaxla defensiva items (Glimmer, Force, Pipe, Crimson) och neka pickoffs. Vinstvillkor: fienden kastar bort sin ledning pa daliga high-ground-dives och overextensions tills guld-differensen ar utraderad - da, och forst da, vander ni pa en enda vunnen forsvarsfight. Valj hjaltar med starka defensiva/radda-abilities, wave-clear och kraftfulla comeback-teamfight-ultimates.' },
   ];
 
-  // Avoid same archetype twice in a row (stored in session)
+  // Arketypen ar en INGREDIENS, inte hela receptet: koden foreslar 3 (inga av de 3 senaste),
+  // AI:n valjer den som passar draften/poolerna bast och anger id:t i DRAFT_JSON ("arketyp").
+  // Variationen styrs fortfarande av koden; arketyp-id:t sparas som forr (statistiken oforandrad).
   window.recentArchetypes = newestFirst.slice(0, 6).map(function(m){ return m.archetype; }).filter(Boolean).reverse(); // ur historiken, se recentStyles
   var availableArchetypes = ARCHETYPES.filter(function(a){ return !window.recentArchetypes.slice(-3).includes(a.id); });
   if(availableArchetypes.length === 0) availableArchetypes = ARCHETYPES;
-  var chosenArchetype = availableArchetypes[Math.floor(Math.random() * availableArchetypes.length)];
-  window.recentArchetypes.push(chosenArchetype.id);
-  if(window.recentArchetypes.length > 6) window.recentArchetypes.shift();
-  try { sessionStorage.setItem('recentArchetypes', JSON.stringify(window.recentArchetypes)); } catch(e) {}
+  var shuffledArch = availableArchetypes.slice();
+  for(var si = shuffledArch.length - 1; si > 0; si--){ var sj = Math.floor(Math.random() * (si + 1)); var st = shuffledArch[si]; shuffledArch[si] = shuffledArch[sj]; shuffledArch[sj] = st; }
+  var archetypeCandidates = shuffledArch.slice(0, 3);
+  var chosenArchetype = archetypeCandidates[0]; // ersatts av AI:ns val efter svaret, om det ar ett av de tre
+
+  // Nyckelspelare: roteras sa alla far vara i fokus — den aktiva spelare som var nyckel for langst
+  // sedan (aldrig = forst i kon), lika lange -> slump
+  var lastKeyAt = {};
+  newestFirst.forEach(function(m, i){ if(m.keyPlayer){ var k = normalizePlayer(m.keyPlayer); if(lastKeyAt[k] === undefined) lastKeyAt[k] = i; } });
+  var keyQueue = active.map(function(p){ var at = lastKeyAt[normalizePlayer(p.name)]; return { name: p.name, at: at === undefined ? Infinity : at, r: Math.random() }; })
+    .sort(function(a, b){ return (b.at - a.at) || (a.r - b.r); });
+  var keyPlayer = keyQueue[0].name;
 
   var prompt = 'Du ar en Dota 2 draft-expert. ' + n + ' spelare ska spela en match.' + wildcardInstruction
-    + '\n\nSPELSTIL (hemlig instruktion - folj denna men avsloja den inte i texten): ' + chosenArchetype.instruction
+    + '\n\nSPELSTIL (hemlig - avsloja den inte i texten): valj EN av dessa tre spelstilar — den som passar hero pools, laning och laget bast ikvall — och folj den fullt ut. Ange dess id som "arketyp" i DRAFT_JSON.\n'
+    + archetypeCandidates.map(function(a){ return '- ' + a.id + ': ' + a.instruction; }).join('\n')
+    + '\n\nNYCKELSPELARE IKVALL: ' + keyPlayer + '. Bygg planen sa att ' + keyPlayer + ' har den avgorande uppgiften (i vilken roll som helst, aven support) och namn det tydligt i strategin.'
+    + '\n\nSIGNATURDRAG: oavsett presentationsstil ska strategin innehalla ETT namngivet signaturdrag — ett konkret moment laget kan ropa ut och minnas efterat: vem gor vad, var och nar (t.ex. en smoke mot Roshan vid minut 12, eller en specifik kombo). Ett, inte flera.'
     + '\n\nVINSTVILLKOR-REGEL (galler VARJE gang ett vinstvillkor formuleras nedan, bade i KAPTENSBRIEFING och i sjalva strategitexten): Vinstvillkoret MASTE bygga pa den valda SPELSTILENS egen mekanism (HUR laget vinner enligt instruktionen ovan), inte pa en generisk deadline. Skriv ENDAST ut ett tempo eller en tidsgrans (t.ex. "vinn fore minut X") om SPELSTIL-instruktionen SJALV namner timing. Om instruktionen inte namner tid: formulera vinstvillkoret som ett mekaniskt tillstand laget tvingar fram (kartkontroll, torn- och Roshan-fordel, vision-overlage, ekonomisk utmattning, o.s.v.), aldrig "vinn snabbt". "Vinna lanes" ar aldrig ett vinstvillkor — det ar utgangslaget alla stravar efter.'
     + '\n\nHERO POOLS:\n' + poolSummary
     + '\n\nLANING-KONTEXT:\n' + getLaningCtx(n)
@@ -1603,7 +1616,7 @@ async function generateStrategy() {
     + '\n\nSpelarna heter: ' + draftNames
     + '\n\nSvara i EXAKT detta format:'
     + '\n\nDRAFT_JSON_START'
-    + '\n{"name":"Unikt strateginamn pa svenska baserat pa hjaltar och spelstil (max 5 ord, INTE arketypens namn)","draft":{"SPELARNAMN":"Hjaltnamn"}}'
+    + '\n{"name":"Unikt strateginamn pa svenska baserat pa hjaltar och spelstil (max 5 ord, INTE arketypens namn)","arketyp":"' + archetypeCandidates.map(function(a){ return a.id; }).join('|') + '","draft":{"SPELARNAMN":"Hjaltnamn"}}'
     + '\nDRAFT_JSON_END'
     + (RESERV_ENABLED ? '\n\nRESERV_JSON_START'
       + '\n{"SPELARNAMN":"Hjaltnamn"}'
@@ -1657,6 +1670,10 @@ async function generateStrategy() {
       }
       cleanText=text.replace(/DRAFT_JSON_START[\s\S]*?DRAFT_JSON_END\s*/,'').trim();
     }
+    // Arketyp: AI:ns val bland de tre kandidaterna — ogiltigt/saknat svar -> forsta kandidaten
+    var archPick = text.match(/"arketyp"\s*:\s*"([a-z]+)"/);
+    var archFound = archPick && archetypeCandidates.find(function(a){ return a.id === archPick[1]; });
+    if(archFound) chosenArchetype = archFound;
     // RESERV: reservhjaltar (blocket tas alltid bort ur texten, aven om flaggan ar av)
     var reservDraft = RESERV_ENABLED ? parseReservBlock(text, currentDraft, active) : {};
     cleanText = cleanText.replace(/RESERV_JSON_START[\s\S]*?RESERV_JSON_END\s*(\[RESERV:[^\]]*\]\s*)?/,'').trim();
@@ -1703,6 +1720,7 @@ async function generateStrategy() {
     // Save match to server
     const match=await apiFetch('/matches',{method:'POST',body:JSON.stringify({
       hypeAngle:hypeAngle.id,
+      keyPlayer:keyPlayer,
       players:active.map(p=>({name:p.name,heroes:p.heroes||[]})),
       strategy:cleanText,
       briefing:briefing,

@@ -34,6 +34,27 @@ git-identitet finns på datorn). Pusha till `dev` enligt `CLAUDE.md`.
    "per minut" bara för GPM/XPM/APM, procent bara för procent-metrics — annars byggs texten om ur metric.
    Testat: 10/10 riktiga AI-utmaningar stämde, 4 trasiga exempeltexter fångades.
 
+7. **Mindre upprepning, kortare och snabbare TV** (index.html/tv.html):
+   - Announcern: koden slumpar en VINKEL (`HYPE_ANGLES`, sparas som `match.hypeAngle`, ej samma 3 matcher i rad);
+     stor version (max 40 ord) bara match 1, var 5:e match eller ≥3-svit, annars en mening (max 15 ord);
+     ser sina 5 senaste manus + 8 taglines. Får aldrig gissa kön.
+   - Minne ur matchhistoriken (`newestFirst`) i stället för sessionStorage: arketyp, stil, vinkel, nyckelspelare.
+   - Strateginamn: ord från de 10 senaste namnen förbjudna (`strategyNameWords`/`repeatedNameWords`);
+     krock → kort extra AI-anrop byter bara namnet. Juli-datan: 18/25 namn återanvände ord.
+   - Briefing max 2 meningar, ingen hjälteuppräkning, ser 2 senaste briefingar; TV visar den efter längd (7–20 s).
+   - Säsongsfacit skrivs "7 vunna och 3 förlorade matcher" — "7V-3F" lästes som kills/deaths.
+   Testat mot riktiga AI:n (promptfragmenten ur index.html): 10–32 ord, olika vinklar, rätt fakta.
+8. **Arketyper som ingrediens:** koden föreslår 3 arketyper (inga av de 3 senaste), AI:n väljer den som passar
+   bäst och anger `"arketyp"` i DRAFT_JSON (ogiltigt → första kandidaten). **Nyckelspelare** roteras
+   (`match.keyPlayer`, alla nio får fokus innan någon upprepas — simulerat). **Signaturdrag**: ett namngivet
+   moment i varje strategi. Testat med hela prompten mot AI:n: giltigt val, nyckelspelaren i centrum, 15–18 s.
+9. **Eftersnacket kopplar spelare via Steam-konto** (OpenDota `account_id`) i första hand, draften bara som reserv —
+   en spelare som valt annat än planen blev annars namnlös = "motståndare" i prompten. Samma i `generate-studio.js`
+   (läser spelarbinen om `JSONBIN_PLAYERS_ID` finns i `.env`).
+
+**Känt, ej åtgärdat:** arketypens nyckelord syns ofta i strategitexten trots "hemlig" (21/35 i juli, t.ex.
+"splitpush", "trilane"). Fanns före dagens ändringar.
+
 ## Pågående: motståndarhjältar utan skärmavläsning
 
 Nuvarande lösning (overlay → skärmdump av topbaren → template matching i `topbar-match.js`) fungerar
