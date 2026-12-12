@@ -89,6 +89,34 @@ Bara de meningarna skrivs om i ett kort extra anrop (~1 s); misslyckas det behå
 - **Overlay** körs nu från den här klonen (dhsoverlay://-länken pekar hit) och loggar allt i
   `Skrivbord\dhs-realtime-test\<datum>\overlay.txt` + `overlay-bilder\`.
 
+## Balanserade LAN-utmaningar + itemtider (2026-12-12, kväll)
+
+**Problem:** totalvärden (nätvärde, total skada, deaths) följer matchlängden — korrelation 0.5–0.7
+mot längd i 596 matcher (Elsa, Pax, Jockwe). En lång förlust gav lätt nivå 3, en kort stomp gjorde den
+omöjlig. Fasta nivåer för alla var också orättvisa (Elsa nådde nivå 1 i 32 %, Jockwe nivå 3 i 23 %).
+
+**Lösning (server.js, `CHALLENGE_RATE_METRICS` / `calibrateChallengeLevels` / `finalizeLanChallenge`):**
+- LAN-menyn = bara taktmått: GPM, XPM, hjälteskada/min, last hits, denies, kills, assists, deaths per 10 min.
+  Healing togs bort (OpenDota-percentilerna ≈ 0 för de flesta hjältar → orimliga nivåer).
+- **Servern sätter nivåerna:** spelarens 40 senaste vanliga matcher (ej turbo/leaver/<10 min) räknas om
+  till percentil mot respektive hjältes OpenDota-benchmark; nivå 1/2/3 = den nivå spelaren når i
+  43 / 17 / 2,5 % av sina matcher, översatt till den hjälte hen ska spela. Utan historik (<15 matcher):
+  hjältens percentil 55 / 82 / 97.
+- AI:n skriver bara ett slagord; servern lägger till målet ("…: minst 4,8 kills per 10 min").
+- Saknas en spelare i AI-svaret, eller kan måttet inte kalibreras, sätter servern ett eget mått.
+- Vid hjältebyte med "behåll" räknas nivåerna om för den nya hjälten (inte testat live — kräver GSI).
+- **Backtest av den riktiga koden** (`lanstrat-tools/cal-test.js`, walk-forward, 3 spelare × 7 mått ×
+  120 matcher): nivå 1/2/3 klarades i 45,2 / 18,9 / 5,1 % (mål 45/20/5), alla celler inom ~8 %-enheter.
+- Riktiga genereringar på dhs27 (10 st, 5 spelare): 0 upprepningar inom 3 matcher.
+- **Spelare utan OpenDota-historik** (Rutigaskjortan, Flabben, PUGGE: privat profil eller ej
+  uppdaterad; Skiipa saknar steamId) får hjältens genomsnittsnivåer — inte personliga.
+
+**Itemtider (`retimeItemTips`):** AI:n väljer items och ordning; servern räknar "senast minut" =
+(summa av planens items + 2500) / (förväntad GPM × 0,88). Förväntad GPM = spelarens medianpercentil
+på hjältens GPM-kurva. Kalibrerat mot testmatchens `gold_t`. Med den matchens faktiska GPM (393):
+Pipe ~19, Crimson ~26 (köptes 26,3), BKB ~41 (köptes 38,8). Uppgraderingar (Vanguard → Crimson)
+räknas inte dubbelt. Inte testat i en riktig match än.
+
 ## Pågående: motståndarhjältar utan skärmavläsning
 
 Nuvarande lösning (overlay → skärmdump av topbaren → template matching i `topbar-match.js`) fungerar
