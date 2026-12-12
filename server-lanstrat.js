@@ -1834,7 +1834,7 @@ async function generateChallengesForMatch(matchId) {
     + '\n\nop-regler: ">=" (minst) for det mesta, "<=" for deaths/buybacks/life_state_dead/pings-lugn OCH alltid for item_timing.'
     + '\n"levels" ordnas alltid niva 1 -> niva 3. For op ">=" ska vardena STIGA (niva 3 hogst); for op "<=" ska de SJUNKA (niva 3 lagst).'
     + '\n\nVARIATION (viktigt — samma utmaning varje match ar trakigt): spelarna spelar ofta samma hjalte. Ge ALDRIG en spelare en metric/item som star under FORBJUDET nu. '
-    + 'Valj helst ur spelarens frascha kategorier. Det finns manga satt att utmana samma hjalte: tidigt tempo (lh/guld vid minut 10), overlevnad, stuns, fightdeltagande, objectives — inte bara hjaltens mest uppenbara item. '
+    + 'Valj helst ur spelarens frascha kategorier. Det finns manga satt att utmana samma hjalte — hela menyn ar tillganglig, inte bara hjaltens mest uppenbara item eller stat. '
     + 'Gor varje utmaning till ett litet personligt uppdrag som kanns kul att jaga: konkret, lite kaxig, garna med hjaltens kansla eller en nick till spelarens forra utmaning (siffror bara enligt regeln nedan).'
     + '\nHISTORIK PER SPELARE:\n' + historyTxt
     + '\n\nDRAFT (spelare -> hjalte): ' + JSON.stringify(draft)
