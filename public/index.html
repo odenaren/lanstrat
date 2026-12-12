@@ -677,6 +677,22 @@ function parseReservBlock(text, draft, activePlayers) {
   });
   return out;
 }
+// Innehallsord i ett strateginamn (gemener), utan hjaltnamn och smaord — underlag for att
+// forbjuda ord som anvants i nyliga namn ("Kaos", "Krossar", "Vaknar" upprepades i juli-datan)
+var NAME_STOPWORDS = ['och','med','som','for','för','fran','från','till','over','över','under','inte','alla','mot','den','det','när','nar','wild','ett','en','av','pa','på','i','ur','vid','utan'];
+function strategyNameWords(name) {
+  var heroWords = {};
+  HERO_LIST.forEach(function(h){ h.name.toLowerCase().split(/[^a-zåäöéü]+/).forEach(function(w){ heroWords[w] = 1; }); });
+  return String(name || '').toLowerCase().split(/[^a-zåäöéü]+/).filter(function(w){
+    return w.length >= 3 && NAME_STOPWORDS.indexOf(w) === -1 && !heroWords[w];
+  });
+}
+// Ord i namnet som krockar med forbjudna ord (samma ord eller bojning: gemensam stam pa minst 4 tecken)
+function repeatedNameWords(name, banned) {
+  return strategyNameWords(name).filter(function(w){
+    return banned.some(function(b){ return w === b || (Math.min(w.length, b.length) >= 4 && (w.indexOf(b) === 0 || b.indexOf(w) === 0)); });
+  });
+}
 let players = [];
 let currentPlayer = null;
 let currentSelected = new Set();
@@ -1391,6 +1407,8 @@ async function generateStrategy() {
   try { recentMatches = await apiFetch('/matches'); } catch(e){}
   // Only use matches included in memory
   const memoryMatches = recentMatches.filter(m => !m.excludeFromMemory);
+  // Nyaste forst efter createdAt — underlag for upprepningsminnet (stil, arketyp, namn, announcer)
+  const newestFirst = recentMatches.filter(function(m){ return m.createdAt; }).sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); });
   const recentlyPlayed = {};
   active.forEach(p => {
     const played = [];
@@ -1435,13 +1453,42 @@ async function generateStrategy() {
     return { name: p.name, w: w, l: l, streak: streak, sType: sType, lostOn: Object.keys(lostOn).slice(0,3), wonOn: wonList };
   });
   const seasonCtx = seasonStats.map(function(s){
-    var parts = [s.name + ': ' + s.w + 'V-' + s.l + 'F'];
+    // Utskrivet i klartext — "7V-3F" lastes av AI:n som "seven kills, three deaths" (test 2026-12-12)
+    var parts = [s.name + ': ' + s.w + ' vunna och ' + s.l + ' forlorade matcher'];
     if(s.streak >= 2) parts.push(s.streak + ' raka ' + (s.sType === 'win' ? 'vinster' : 'förluster'));
     if(s.lostOn.length) parts.push('förlorat på: ' + s.lostOn.join(', '));
     if(s.wonOn.length) parts.push('vunnit på: ' + s.wonOn.join(', '));
     return parts.join(' | ');
   }).join('\n');
   const prevNames = recentMatches.map(function(m){ return m.name; }).filter(Boolean).slice(0, 40);
+
+  // Strateginamn: ord fran de 10 senaste namnen far inte ateranvandas (kontrolleras aven efter svaret)
+  var bannedNameWords = [];
+  newestFirst.slice(0, 10).forEach(function(m){
+    strategyNameWords(m.name).forEach(function(w){ if(bannedNameWords.indexOf(w) === -1) bannedNameWords.push(w); });
+  });
+
+  // Announcern: VINKELN slumpas av koden (AI:n konvergerar mot samma vinklar om den sjalv "varierar"),
+  // samma vinkel inte tva av de tre senaste matcherna. Stor announcer bara nar det finns en story.
+  var maxStreak = seasonStats.reduce(function(a, s){ return Math.max(a, s.streak || 0); }, 0);
+  var hypeIsBig = gameNo === 1 || maxStreak >= 3 || gameNo % 5 === 0;
+  var HYPE_ANGLES = [
+    { id:'svit', ok: maxStreak >= 2, text:'build it around one named player\'s current streak (see SASONGSFACIT).' },
+    { id:'bevisa', ok: seasonStats.some(function(s){ return s.lostOn.length; }), text:'build it around one named player who has something to prove tonight.' },
+    { id:'lage', ok: true, text:'build it around tonight\'s situation: the match number and what is at stake right now.' },
+    { id:'duo', ok: n >= 2, text:'build it around two named players and what happens when they team up.' },
+    { id:'tvivel', ok: true, text:'build it around doubt: nobody believes in this squad, tonight they answer.' },
+    { id:'nyckel', ok: true, text:'single out ONE named player as tonight\'s key.' },
+    { id:'rummet', ok: true, text:'build it around the room: the noise, the tension, five players about to lock in.' }
+  ];
+  var recentAngles = newestFirst.slice(0, 3).map(function(m){ return m.hypeAngle; }).filter(Boolean);
+  var anglePool = HYPE_ANGLES.filter(function(a){ return a.ok && recentAngles.indexOf(a.id) === -1; });
+  if(!anglePool.length) anglePool = HYPE_ANGLES.filter(function(a){ return a.ok; });
+  var hypeAngle = anglePool[Math.floor(Math.random() * anglePool.length)];
+  // Briefingen: samma personliga detalj (t.ex. "revansch pa Pudge") ska inte komma match efter match
+  var prevBriefs = newestFirst.slice(0, 2).map(function(m){ return m.briefing; }).filter(Boolean);
+  var prevHype = newestFirst.slice(0, 5).map(function(m){ return m.hypeSpoken; }).filter(Boolean);
+  var prevTags = newestFirst.slice(0, 8).map(function(m){ return m.hypeTagline; }).filter(Boolean);
 
   const poolSummary=active.map(p=>{
     const playerIdx = players.indexOf(p);
@@ -1480,9 +1527,9 @@ async function generateStrategy() {
   ];
   // Standard har 3x högre chans än övriga stilar
   // Track recent styles with 4-match cooldown
-  if(!window.recentStyles) {
-    try { window.recentStyles = JSON.parse(sessionStorage.getItem('recentStyles')||'[]'); } catch(e) { window.recentStyles = []; }
-  }
+  // Minnet laeses ur matchhistoriken (aldst -> nyast), inte sessionStorage — den nollstalldes
+  // vid ny flik/annan dator, sa samma stil/arketyp kunde komma tva ganger i rad (sett i juli-datan)
+  window.recentStyles = newestFirst.slice(0, 8).map(function(m){ return m.style; }).filter(Boolean).reverse();
   let chosenStyle;
   if(isWildcard) {
     chosenStyle = STYLES[0];
@@ -1532,9 +1579,7 @@ async function generateStrategy() {
   ];
 
   // Avoid same archetype twice in a row (stored in session)
-  if(!window.recentArchetypes) {
-    try { window.recentArchetypes = JSON.parse(sessionStorage.getItem('recentArchetypes')||'[]'); } catch(e) { window.recentArchetypes = []; }
-  }
+  window.recentArchetypes = newestFirst.slice(0, 6).map(function(m){ return m.archetype; }).filter(Boolean).reverse(); // ur historiken, se recentStyles
   var availableArchetypes = ARCHETYPES.filter(function(a){ return !window.recentArchetypes.slice(-3).includes(a.id); });
   if(availableArchetypes.length === 0) availableArchetypes = ARCHETYPES;
   var chosenArchetype = availableArchetypes[Math.floor(Math.random() * availableArchetypes.length)];
@@ -1549,6 +1594,7 @@ async function generateStrategy() {
     + '\n\nLANING-KONTEXT:\n' + getLaningCtx(n)
     + '\n\nSÄSONGSFACIT (detta är match nummer ' + gameNo + ' denna säsong):\n' + seasonCtx
     + (prevNames.length ? '\n\nTIDIGARE STRATEGINAMN (studera monstren och VARIERA: anvand INTE samma teman, metaforer eller nyckelord som dominerar listan): ' + prevNames.join(', ') : '')
+    + (bannedNameWords.length ? '\n\nFORBJUDNA ORD I STRATEGINAMNET (anvanda nyligen, aven bojningar): ' + bannedNameWords.join(', ') : '')
     + '\n\nOm SASONGSFACIT ovan ger en personlig detalj (svit, revansch) som anvandes som huvudkrok i en NYLIGEN genererad strategi for samma spelare, aterAnvand INTE exakt samma formulering — variera hur det uttrycks eller lyft fram nagot annat om inget nytt facit finns.'
     + '\n\nPRESENTATIONSSTIL: ' + chosenStyle.instruction
     + '\n\nVIKTIG REGEL: Undvik nyligen spelade hjaltar per spelare (listas ovan). Prioritera variation.'
@@ -1564,16 +1610,17 @@ async function generateStrategy() {
       + '\nRESERV_JSON_END'
       + '\n[RESERV: EN reservhjalte per spelare, ur SAMMA spelares hero pool, som fyller samma roll i planen om forstavalet bannas eller tas. Ingen hjalte fran draften ovan och ingen hjalte tva ganger. Namn exakt som i hero pools. Namn inte reservhjaltarna i strategitexten.]' : '')
     + '\n\nKAPTENSBRIEFING_START'
-    + '\n[MAX 4 meningar. Kaptenen laser hogt. Vem spelar vad, spelstil, win condition. Enkelt. Om sasongsfacitet ger en naturlig vinkel (revanschchans pa en hjalte, pagaende svit) - vav in EN sadan personlig detalj.]'
+    + '\n[MAX 2 korta meningar. Kaptenen laser hogt. Rakna INTE upp vem som spelar vilken hjalte — draften visas redan pa skarmen. Sag planen och vinstvillkoret enkelt. Om sasongsfacitet ger en naturlig vinkel (revanschchans pa en hjalte, pagaende svit) - vav in EN sadan personlig detalj.' + (prevBriefs.length ? ' Ateranvand INTE en personlig detalj eller formulering som redan anvants i dessa senaste briefingar — valj en annan spelare eller hoppa over detaljen: ' + prevBriefs.join(' || ') : '') + ']'
     + '\nKAPTENSBRIEFING_END'
     + '\n\nBRIEFING_EN_START'
-    + '\n[The same captain briefing translated to ENGLISH with energetic esports broadcast tone. MAX 4 sentences. Keep player names and hero names exactly as they are.]'
+    + '\n[The same captain briefing translated to ENGLISH with energetic esports broadcast tone. MAX 2 sentences, no hero-by-hero roster. Keep player names and hero names exactly as they are.]'
     + '\nBRIEFING_EN_END'
     + '\n\nHYPE_SPOKEN_START'
-    + '\n[SPOKEN announcer script in ENGLISH, 3-5 short sentences. This is READ ALOUD by a deep-voiced esports announcer - write for the EAR, not the eye. Use punctuation for pacing: ellipses (...) for dramatic pauses, dashes for beats, short punchy sentences, occasional CAPS for one emphasized word. TI grand final energy. Use the match number, streaks or records for drama. DO NOT reveal any heroes or the strategy.]'
+    + '\n[SPOKEN announcer script in ENGLISH, ' + (hypeIsBig ? '2-3 short sentences, MAX 40 words' : 'ONE short sentence, MAX 15 words — a quick sting, not a speech') + '. This is READ ALOUD by a deep-voiced esports announcer - write for the EAR, not the eye. Use punctuation for pacing: ellipses (...) for dramatic pauses, dashes for beats, occasional CAPS for one emphasized word. TI grand final energy. ANGLE (use exactly this angle, no other): ' + hypeAngle.text + ' DO NOT reveal any heroes or the strategy. Never assume a player gender: use their name, never he/she/his/her.'
+    + (prevHype.length ? ' DO NOT reuse the openings, phrases, metaphors or key words of these previous scripts: ' + prevHype.join(' || ') : '') + ']'
     + '\nHYPE_SPOKEN_END'
     + '\n\nHYPE_TAGLINE_START'
-    + '\n[3-6 word ENGLISH tagline for the broadcast graphics, like a boxing fight card. Example style: "The streak ends tonight" or "Redemption has a number". No heroes.]'
+    + '\n[3-6 word ENGLISH tagline for the broadcast graphics, like a boxing fight card. Example style: "The streak ends tonight" or "Redemption has a number". No heroes.' + (prevTags.length ? ' Must NOT resemble these previous taglines: ' + prevTags.join(' | ') : '') + ']'
     + '\nHYPE_TAGLINE_END'
     + '\n\nSedan strategin - skriv på svenska, konkret och handlingsbart. Låt presentationsstilen styra struktur och längd helt. Ingen fast mall — stilen avgör allt. Inkludera spelplan för early, mid och late game samt win condition, men forma det efter stilen.'
 
@@ -1640,8 +1687,22 @@ async function generateStrategy() {
       cleanText=cleanText.replace(/HYPE_TAGLINE_START[\s\S]*?HYPE_TAGLINE_END\s*/,'').trim();
     }
 
+    // Namnet far inte ateranvanda ord fran nyliga namn — ett kort extra anrop byter BARA namnet
+    // (forhoppningsvis sallsynt, prompten forbjuder orden redan). Misslyckas det behalls originalet.
+    var nameClash = strategyName ? repeatedNameWords(strategyName, bannedNameWords) : [];
+    if(nameClash.length) {
+      try {
+        var nr = await fetch('/api/strategy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({maxTokens:60,
+          prompt:'Ge ett nytt unikt strateginamn pa svenska, max 5 ord, for en Dota 2-strategi. Nuvarande namn: "' + strategyName + '". FORBJUDNA ORD (aven bojningar): ' + bannedNameWords.join(', ') + '. Svara ENDAST med namnet.'})});
+        var nd = await nr.json();
+        var newName = String(nd.text || '').trim().split('\n')[0].replace(/^["'*]+|["'*.]+$/g, '').trim();
+        if(newName && newName.split(/\s+/).length <= 6 && !repeatedNameWords(newName, bannedNameWords).length) strategyName = newName;
+      } catch(e) {}
+    }
+
     // Save match to server
     const match=await apiFetch('/matches',{method:'POST',body:JSON.stringify({
+      hypeAngle:hypeAngle.id,
       players:active.map(p=>({name:p.name,heroes:p.heroes||[]})),
       strategy:cleanText,
       briefing:briefing,

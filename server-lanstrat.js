@@ -738,10 +738,18 @@ async function generateStudioForMatch(strategyMatch, force) {
 
   const aliasByHero = {};
   Object.keys(draft).forEach(alias => { aliasByHero[studioNormHero(draft[alias])] = alias; });
+  // Vem spelade vad: Steam-konto (OpenDota account_id) i forsta hand — det ar den riktiga datan.
+  // Hjaltmatchning mot draften bara som reserv (privat profil). Annars blev en DHS-spelare som
+  // valt annat an planen namnlos = "motstandare" i prompten.
+  const aliasByAccount = {};
+  try {
+    (await readPlayers()).forEach(pl => { if (pl.name in draft) playerAccountIds(pl).forEach(id => { aliasByAccount[id] = pl.name; }); });
+  } catch (e) { console.error('[studio] spelare kunde inte lasas, kopplar via hjalte:', e.message); }
+  const nickFor = p => aliasByAccount[p.account_id] || aliasByHero[studioNormHero(heroName(p.hero_id))] || null;
 
   const players = (m.players || []).map(p => {
     const isOurSide = (p.player_slot < 128) === weAreRadiant;
-    const nick = isOurSide ? aliasByHero[studioNormHero(heroName(p.hero_id))] : null;
+    const nick = isOurSide ? nickFor(p) : null;
     const purchases = (p.purchase_log || []).filter(x => STUDIO_NOTABLE_ITEMS.includes(x.key)).map(x => x.key + '@min' + min(x.time));
     return {
       team: p.player_slot < 128 ? 'Radiant' : 'Dire',
@@ -768,7 +776,7 @@ async function generateStudioForMatch(strategyMatch, force) {
     (tf.players || []).forEach((pl, idx) => {
       const op = m.players[idx]; if (!op) return;
       const isUs = (op.player_slot < 128) === weAreRadiant;
-      if (isUs) { dhsG += (pl.gold_delta||0); const nick = aliasByHero[studioNormHero(heroName(op.hero_id))]; dhsPlayers.push(nick || heroName(op.hero_id)); }
+      if (isUs) { dhsG += (pl.gold_delta||0); const nick = nickFor(op); dhsPlayers.push(nick || heroName(op.hero_id)); }
       else { enemyG += (pl.gold_delta||0); enemyHeroes.push(heroName(op.hero_id)); }
     });
     if (!dhsPlayers.length || !enemyHeroes.length) return;
@@ -793,7 +801,7 @@ async function generateStudioForMatch(strategyMatch, force) {
     const odRowByAlias = {};
     (m.players || []).forEach(p => {
       if ((p.player_slot < 128) !== weAreRadiant) return;
-      const nick = aliasByHero[studioNormHero(heroName(p.hero_id))];
+      const nick = nickFor(p);
       if (nick) odRowByAlias[nick] = p;
     });
     challengeResults = strategyMatch.challenges.map(ch => {
@@ -2130,6 +2138,7 @@ app.post('/api/matches', async (req, res) => {
       hype: hype || '',
       hypeSpoken: hypeSpoken || '',
       hypeTagline: hypeTagline || '',
+      hypeAngle: req.body.hypeAngle || null, // announcerns vinkel — index.html undviker samma vinkel tre matcher i rad
       fightCard: fightCard || null,
       captainNotes: captainNotes || '',
       wildcard: !!wildcard,

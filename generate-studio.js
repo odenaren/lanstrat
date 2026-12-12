@@ -86,6 +86,19 @@ async function fetchBinMatches() {
   return Array.isArray(rec) ? rec : (rec && rec.data) || [];
 }
 
+// Spelarna (for Steam-id -> alias). Valfritt: utan JSONBIN_PLAYERS_ID i .env blir listan tom.
+let _binPlayers = null;
+async function fetchBinPlayers() {
+  if (_binPlayers) return _binPlayers;
+  _binPlayers = [];
+  if (!process.env.JSONBIN_PLAYERS_ID) return _binPlayers;
+  try {
+    const res = await fetch('https://api.jsonbin.io/v3/b/' + process.env.JSONBIN_PLAYERS_ID + '/latest', { headers: { 'X-Access-Key': BIN_KEY } });
+    if (res.ok) { const rec = (await res.json()).record; _binPlayers = Array.isArray(rec) ? rec : (rec && rec.data) || []; }
+  } catch (e) { console.error('  Spelarbinen kunde inte lasas — kopplar via hjalte:', e.message); }
+  return _binPlayers;
+}
+
 // Skriver hela matchlistan tillbaka (anvands efter att studioBinId satts pa en match)
 async function writeBinMatches(matches) {
   const res = await fetch('https://api.jsonbin.io/v3/b/' + BIN_ID, {
@@ -272,10 +285,19 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
   // Koppla alias -> OpenDota-rad via hjaltenamn (samma logik som statssidan)
   const aliasByHero = {};
   Object.keys(draft).forEach(alias => { aliasByHero[normHero(draft[alias])] = alias; });
+  // Steam-konto forst (riktig data, samma som server.js), hjaltmatchning bara som reserv.
+  // Spelarbinen laeses om JSONBIN_PLAYERS_ID finns i .env — annars bara hjaltmatchning som forr.
+  const aliasByAccount = {};
+  for (const pl of await fetchBinPlayers()) {
+    if (!(pl.name in draft)) continue;
+    const ids = Array.isArray(pl.steamIds) ? pl.steamIds : (pl.steamId != null && pl.steamId !== '' ? [pl.steamId] : []);
+    ids.map(Number).filter(Number.isFinite).forEach(id => { aliasByAccount[id] = pl.name; });
+  }
+  const nickFor = p => aliasByAccount[p.account_id] || aliasByHero[normHero(heroName(p.hero_id))] || null;
 
   const players = (m.players || []).map(p => {
     const isOurSide = (p.player_slot < 128) === weAreRadiant;
-    const nick = isOurSide ? aliasByHero[normHero(heroName(p.hero_id))] : null;
+    const nick = isOurSide ? nickFor(p) : null;
     const purchases = (p.purchase_log || []).filter(x => NOTABLE_ITEMS.includes(x.key)).map(x => x.key + '@min' + min(x.time));
     return {
       team: p.player_slot < 128 ? 'Radiant' : 'Dire',
@@ -302,7 +324,7 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
     (tf.players || []).forEach((pl, idx) => {
       const op = m.players[idx]; if (!op) return;
       const isUs = (op.player_slot < 128) === weAreRadiant;
-      if (isUs) { dhsG += (pl.gold_delta||0); const nick = aliasByHero[normHero(heroName(op.hero_id))]; dhsPlayers.push(nick || heroName(op.hero_id)); }
+      if (isUs) { dhsG += (pl.gold_delta||0); const nick = nickFor(op); dhsPlayers.push(nick || heroName(op.hero_id)); }
       else { enemyG += (pl.gold_delta||0); enemyHeroes.push(heroName(op.hero_id)); }
     });
     if (!dhsPlayers.length || !enemyHeroes.length) return;
@@ -327,7 +349,7 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
     const odRowByAlias = {};
     (m.players || []).forEach(p => {
       if ((p.player_slot < 128) !== weAreRadiant) return;
-      const nick = aliasByHero[normHero(heroName(p.hero_id))];
+      const nick = nickFor(p);
       if (nick) odRowByAlias[nick] = p;
     });
     // Utmaningstyper (speglar server.js): item_timing (minut till kop), timeline (array@minut),

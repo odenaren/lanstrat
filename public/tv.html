@@ -854,7 +854,7 @@ async function runReveal(matchId, gameNumber) {
     renderFightCard(m, gameNumber);
     show('hype-screen');
     var spokenLen = (m.hypeSpoken || '').length;
-    var estMs = spokenLen ? Math.max(10000, Math.min(22000, spokenLen * 55)) : 10000;
+    var estMs = spokenLen ? Math.max(6000, Math.min(22000, spokenLen * 55)) : 8000; // kort replik = kort skarm
     var bT0 = Date.now();
     var bPlayed = await playHypeAudio(matchId);
     if(bPlayed) {
@@ -943,7 +943,8 @@ async function runReveal(matchId, gameNumber) {
   if(briefing) {
     document.getElementById('brief-text').textContent = briefing;
     show('briefing-screen');
-    await wait(20000);
+    // Lasbar tid efter langd (~15 tecken/s) i stallet for fasta 20 s — briefingen ar numera max 2 meningar
+    await wait(Math.max(7000, Math.min(20000, briefing.length * 65)));
   }
 
   // STEG 3.5: Kvallens utmaningar — genereras i bakgrunden pa servern nar
