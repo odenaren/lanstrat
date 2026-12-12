@@ -22,6 +22,9 @@
   var CONFIG = Object.assign({ baseUrl:'', alias:'', password:'', pollMs:2000, showMs:12000 }, window.OVERLAY_CONFIG || {});
   var lastId = null;
   var hideTimer = null;
+  // Lokal aktivitetslogg (overlay.txt, se main.js). lastPollErr: logga fel bara nar de andras.
+  function olog(msg) { try { if (window.dhsOverlay && window.dhsOverlay.log) window.dhsOverlay.log(msg); } catch (e) {} }
+  var lastPollErr = null;
 
   function authHeader() {
     if (!CONFIG.password) return {};
@@ -29,6 +32,7 @@
   }
 
   function show(kind, body) {
+    olog('VISAR notis [' + (kind || '') + '] ' + String(body || '').replace(/\n/g, ' / '));
     document.getElementById('kind').textContent = kind || '';
     document.getElementById('body').textContent = body || '';
     document.getElementById('box').classList.add('show');
@@ -50,16 +54,23 @@
   // Servern ber om en screenshot av topbaren (fiendehjaltarna syns aldrig i GSI
   // i All Pick) — ta remsan via preload/main-processen och skicka upp den.
   // Visas ALDRIG som notis; svaret fran servern kommer som en egen push senare.
+  // Svar fran servern pa en uppladdad bild loggas i sin helhet (status + text)
+  function logUpload(label, r) {
+    return r.text().then(function(txt){ olog(label + ' -> server ' + r.status + ': ' + txt.slice(0, 600)); });
+  }
+
   function handleCaptureRequest() {
-    if (!window.dhsOverlay || !ACCOUNT_ID) return;
+    olog('Servern bad om TOPBAR-bild (fiendehjaltar)');
+    if (!window.dhsOverlay || !ACCOUNT_ID) { olog('  kan inte: ' + (!ACCOUNT_ID ? 'inget Steam-konto' : 'preload saknas')); return; }
     window.dhsOverlay.captureTopStrip().then(function(b64) {
       if (!b64) return;
       var headers = Object.assign({ 'Content-Type': 'application/json' }, authHeader());
       fetch(CONFIG.baseUrl + '-capture', {
         method: 'POST', headers: headers,
         body: JSON.stringify({ accountId: ACCOUNT_ID, image: b64 })
-      }).catch(function(e){ console.error('capture-upload fel', e); });
-    }).catch(function(e){ console.error('capture fel', e); });
+      }).then(function(r){ return logUpload('TOPBAR uppladdad', r); })
+        .catch(function(e){ olog('TOPBAR uppladdning FEL: ' + e.message); });
+    }).catch(function(e){ olog('TOPBAR capture FEL: ' + e.message); });
   }
 
   // Servern ber om en screenshot av ban-logg-panelen (bannade hjaltar syns
@@ -67,23 +78,26 @@
   // preload/main-processen och skicka upp den. Visas ALDRIG som notis;
   // eventuell draftandring kommer som en egen push senare.
   function handleBanCaptureRequest() {
-    if (!window.dhsOverlay || !ACCOUNT_ID) return;
+    olog('Servern bad om BANLOGG-bild');
+    if (!window.dhsOverlay || !ACCOUNT_ID) { olog('  kan inte: ' + (!ACCOUNT_ID ? 'inget Steam-konto' : 'preload saknas')); return; }
     window.dhsOverlay.captureBanLog().then(function(b64) {
       if (!b64) return;
       var headers = Object.assign({ 'Content-Type': 'application/json' }, authHeader());
       fetch(CONFIG.baseUrl + '-ban-capture', {
         method: 'POST', headers: headers,
         body: JSON.stringify({ accountId: ACCOUNT_ID, image: b64 })
-      }).catch(function(e){ console.error('ban-capture-upload fel', e); });
-    }).catch(function(e){ console.error('ban-capture fel', e); });
+      }).then(function(r){ return logUpload('BANLOGG uppladdad', r); })
+        .catch(function(e){ olog('BANLOGG uppladdning FEL: ' + e.message); });
+    }).catch(function(e){ olog('BANLOGG capture FEL: ' + e.message); });
   }
 
   function poll() {
     var url = overlayUrl();
     if (!url) return;
     fetch(url, { headers: authHeader() })
-      .then(function(r){ return r.json(); })
+      .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function(data){
+        if (lastPollErr) { olog('Kontakt med servern igen'); lastPollErr = null; }
         if (data && data.id && data.id !== lastId) {
           lastId = data.id;
           if (data.kind === 'capture-request') { handleCaptureRequest(); return; }
@@ -91,7 +105,7 @@
           show(data.kind, (data.title ? data.title + '\n' : '') + (data.body || ''));
         }
       })
-      .catch(function(e){ console.error('overlay poll fel', e); });
+      .catch(function(e){ var msg = String(e && e.message || e); if (msg !== lastPollErr) { olog('Poll mot servern FEL: ' + msg); lastPollErr = msg; } });
   }
 
   // Console.log-handelser fran main-processen (se console-tail.js): matchid
@@ -105,7 +119,8 @@
         fetch(CONFIG.baseUrl + '-console-event', {
           method: 'POST', headers: headers,
           body: JSON.stringify({ accountId: ACCOUNT_ID, logAccountId: ev.logAccountId, matchId: ev.matchId })
-        }).catch(function (e) { console.error('console-event fel', e); });
+        }).then(function(r){ return logUpload('Match-id ' + ev.matchId + ' rapporterat', r); })
+          .catch(function (e) { olog('Match-id-rapport FEL: ' + e.message); });
       }
       if (ev.type === 'gsi-missing') {
         show('varning', 'Dota verkar inte ladda GSI-configen — kontrollera att gamestate_integration_dhs.cfg ligger i dota 2 beta/game/dota/cfg/gamestate_integration/.');
@@ -113,6 +128,7 @@
     });
   }
 
+  olog('Sidan laddad: ' + (ACCOUNT_ID ? 'Steam-konto kant' : 'INGET Steam-konto') + ', server ' + (CONFIG.baseUrl || '(saknas i config.js)') + ', losenord ' + (CONFIG.password ? 'satt' : 'SAKNAS'));
   setInterval(poll, CONFIG.pollMs);
   poll();
 </script>

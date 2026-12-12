@@ -2,6 +2,30 @@ const { app, BrowserWindow, ipcMain, desktopCapturer, screen } = require('electr
 const { execSync } = require('child_process');
 const path = require('path');
 const { createConsoleTail } = require('./console-tail');
+const fs = require('fs');
+
+// AKTIVITETSLOGG (lokalt, lamnar aldrig datorn): allt overlayn gor skrivs till
+// Skrivbord\dhs-realtime-test\<datum>\overlay.txt, och varje skarmbild som skickas
+// till servern sparas aven i overlay-bilder\ — sa ett test kan granskas i efterhand.
+function logDir() {
+  const d = new Date();
+  const day = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  const dir = path.join(app.getPath('desktop'), 'dhs-realtime-test', day);
+  try { fs.mkdirSync(path.join(dir, 'overlay-bilder'), { recursive: true }); } catch (e) {}
+  return dir;
+}
+function stamp() { return new Date().toTimeString().slice(0, 8); }
+function olog(msg) {
+  try { fs.appendFileSync(path.join(logDir(), 'overlay.txt'), stamp() + '  ' + msg + '\n'); } catch (e) {}
+}
+function saveShot(name, img) {
+  try {
+    const file = stamp().replace(/:/g, '') + '_' + name + '.png';
+    fs.writeFileSync(path.join(logDir(), 'overlay-bilder', file), img.toPNG());
+    return file;
+  } catch (e) { return '(kunde inte sparas: ' + e.message + ')'; }
+}
+ipcMain.on('dhs-log', (e, msg) => olog(String(msg).slice(0, 2000)));
 
 // Screenshot av skarmens topp-remsa (Dota-topbaren) for fiendehjalte-avlasning.
 // BARA remsan lamnar datorn — aldrig hela skarmen. Se preload.js + servern.
@@ -14,11 +38,13 @@ ipcMain.handle('dhs-capture-top-strip', async () => {
     };
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
     const src = sources.find(s => String(s.display_id) === String(disp.id)) || sources[0];
-    if (!src || src.thumbnail.isEmpty()) return null;
+    if (!src || src.thumbnail.isEmpty()) { olog('TOPBAR-bild: ingen skarmkalla/tom bild (' + sources.length + ' kallor)'); return null; }
     const stripH = Math.max(60, Math.round(size.width * 80 / 1919)); // samma proportion som servern raknar med
     const strip = src.thumbnail.crop({ x: 0, y: 0, width: size.width, height: stripH });
+    olog('TOPBAR-bild tagen ' + size.width + 'x' + stripH + ' (skarm ' + size.width + 'x' + size.height + ', skala ' + disp.scaleFactor + ') -> ' + saveShot('topbar', strip));
     return strip.toPNG().toString('base64');
   } catch (e) {
+    olog('TOPBAR-bild FEL: ' + e.message);
     return null; // servern hanterar utebliven bild som "kunde inte lasa av"
   }
 });
@@ -37,14 +63,16 @@ ipcMain.handle('dhs-capture-ban-log', async () => {
     };
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
     const src = sources.find(s => String(s.display_id) === String(disp.id)) || sources[0];
-    if (!src || src.thumbnail.isEmpty()) return null;
+    if (!src || src.thumbnail.isEmpty()) { olog('BANLOGG-bild: ingen skarmkalla/tom bild'); return null; }
     const x0 = Math.round(size.width * 825 / 1919);
     const y0 = Math.round(size.width * 860 / 1919);
     const x1 = Math.round(size.width * 1330 / 1919);
     const y1 = Math.round(size.width * 1050 / 1919);
     const crop = src.thumbnail.crop({ x: x0, y: y0, width: x1 - x0, height: y1 - y0 });
+    olog('BANLOGG-bild tagen ' + (x1 - x0) + 'x' + (y1 - y0) + ' -> ' + saveShot('banlogg', crop));
     return crop.toPNG().toString('base64');
   } catch (e) {
+    olog('BANLOGG-bild FEL: ' + e.message);
     return null;
   }
 });
@@ -79,6 +107,7 @@ if (!gotLock) {
   function loadWithCurrentAccount() {
     const accountId = getSteamAccountId();
     if (accountId === lastAccountId) return;
+    olog('Steam-konto: ' + (accountId ? 'inloggat (id ' + String(accountId).slice(-3).padStart(String(accountId).length, '*') + ')' : 'INTE inloggat — overlayn vet inte vem den ar'));
     lastAccountId = accountId;
     win.loadFile('index.html', { search: accountId ? 'accountId=' + accountId : '' });
   }
@@ -110,12 +139,14 @@ if (!gotLock) {
     // (som har baseUrl+losenord fran config.js), GSI-saknas-varningen
     // visas lokalt i overlayn. Saknas loggen gor tailern ingenting.
     const tail = createConsoleTail(function (ev) {
+      olog('console.log: ' + (ev.type === 'match-connect' ? 'ansluter till match ' + ev.matchId : ev.type === 'gsi-missing' ? 'VARNING gamestate_integration_dhs.cfg laddades inte' : ev.type));
       if (win) win.webContents.send('dhs-console-event', ev);
     });
     setInterval(tail.poll, 3000);
   }
 
   app.whenReady().then(() => {
+    olog('=== Overlay startad (' + __dirname + ') ===');
     // Registrerar dhsoverlay:// sa Hero Pool Manager-sidans lank kan starta/vacka
     // appen — sa spelaren aldrig behover leta ratt pa start.bat efter forsta gangen.
     app.setAsDefaultProtocolClient('dhsoverlay', process.execPath, [path.resolve(__dirname)]);
