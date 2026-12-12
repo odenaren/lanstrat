@@ -667,11 +667,16 @@ function parseReservBlock(text, draft, activePlayers) {
   var norm = function(s){ return String(s||'').toLowerCase().replace(/[^a-z]/g,''); };
   var taken = new Set(Object.keys(draft).map(function(a){ return norm(draft[a]); }));
   Object.keys(draft).forEach(function(alias){
-    var h = HERO_LIST.find(function(x){ return norm(x.name) === norm(raw[alias]); });
-    if(!h || taken.has(norm(h.name))) return;
+    var rawName = String(raw[alias] || '').replace(/\s*\(.*$/, ''); // "Lion (Support/Disabler)" -> "Lion"
+    var h = HERO_LIST.find(function(x){ return norm(x.name) === norm(rawName); });
+    if(!h || taken.has(norm(h.name))) { if(raw[alias]) console.warn('[RESERV] strok', alias, raw[alias], h ? '(redan i draften eller annan reserv)' : '(okand hjalte)'); return; }
     var p = (activePlayers||[]).find(function(x){ return x.name === alias; });
-    var pool = (p && p.heroes) || [];
-    if(pool.length && pool.indexOf(h.id) === -1) return;
+    // Samma pool som AI:n fick se: vanlig pool + utmaningspool; ignorerad pool = fritt val
+    var pIdx = players.indexOf(p);
+    var free = !p || ignoreAllPools || ignorePlayerPools.has(pIdx);
+    var poolNames = ((p && p.heroes) || []).map(function(id){ var x = HERO_LIST.find(function(y){ return y.id === id; }); return x ? norm(x.name) : ''; })
+      .concat(((p && p.challengePool) || []).map(norm));
+    if(!free && poolNames.length && poolNames.indexOf(norm(h.name)) === -1) { console.warn('[RESERV] strok', alias, h.name, '(inte i poolen)'); return; }
     out[alias] = h.name;
     taken.add(norm(h.name));
   });
@@ -1673,7 +1678,7 @@ async function generateStrategy() {
     + (RESERV_ENABLED ? '\n\nRESERV_JSON_START'
       + '\n{"SPELARNAMN":"Hjaltnamn"}'
       + '\nRESERV_JSON_END'
-      + '\n[RESERV: EN reservhjalte per spelare, ur SAMMA spelares hero pool, som fyller samma roll i planen om forstavalet bannas eller tas. Ingen hjalte fran draften ovan och ingen hjalte tva ganger. Namn exakt som i hero pools. Namn inte reservhjaltarna i strategitexten.]' : '')
+      + '\n[RESERV: EN reservhjalte per spelare, ur SAMMA spelares hero pool, som fyller samma roll i planen om forstavalet bannas eller tas. Ingen hjalte fran draften ovan och ingen hjalte tva ganger. Bara hjaltens namn, utan roller inom parentes. Namn inte reservhjaltarna i strategitexten.]' : '')
     + '\n\nKAPTENSBRIEFING_START'
     + '\n[MAX 2 korta meningar. Kaptenen laser hogt. Rakna INTE upp vem som spelar vilken hjalte — draften visas redan pa skarmen. Sag planen och vinstvillkoret enkelt. Om sasongsfacitet ger en naturlig vinkel (revanschchans pa en hjalte, pagaende svit) - vav in EN sadan personlig detalj.' + (prevBriefs.length ? ' Ateranvand INTE en personlig detalj eller formulering som redan anvants i dessa senaste briefingar — valj en annan spelare eller hoppa over detaljen: ' + prevBriefs.join(' || ') : '') + ']'
     + '\nKAPTENSBRIEFING_END'
