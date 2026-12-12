@@ -3193,4 +3193,16 @@ app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.ht
 app.listen(PORT, async () => {
   console.log(`Laneight running on port ${PORT}`);
   await initBins();
+  // latestMatchId ligger bara i minnet — utan detta glomde servern kvallens aktiva strategi
+  // vid varje deploy/omstart (ban-ersattning, capture, itemtips, paminnelser och
+  // auto-lankning slutade fungera tills nagon genererade en ny strat; hant 2026-12-12).
+  try {
+    const recent = (await readMatches())
+      .filter(m => m.createdAt && m.mode !== 'auto' && Date.now() - new Date(m.createdAt).getTime() < 4 * 60 * 60 * 1000)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+    if (recent && !serverStatus.latestMatchId) {
+      serverStatus.latestMatchId = recent.id;
+      console.log('[start] Aktiv match aterstalld efter omstart: ' + recent.id + ' (' + (recent.name || '') + ')');
+    }
+  } catch (e) { console.error('[start] Kunde inte aterstalla aktiv match:', e.message); }
 });
