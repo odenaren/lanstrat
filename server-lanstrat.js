@@ -2484,6 +2484,43 @@ const GSI_CAPTURE_COLLECT_MS = 8000; // deltraff (3-4/5) vantar sa har lange pa 
 // allt som hor till funktionen ar markerat med RESERV (har, index.html och tv.html).
 const RESERV_ENABLED = true;
 let reservPushed = { matchId: null, aliases: {} }; // en overlay-push per spelare och match
+let reservFollowQueue = Promise.resolve();
+const reservActualSeen = {}; // matchId:steamid -> senast sedda faktiska hjalte (bara minne, billig spärr per GSI-tick)
+
+// RESERV: GSI:s hero.name ("npc_dota_hero_axe") -> appens hjaltenamn (HEROES i index.html).
+// Verifierat 2026-12-12: alla 127 appnamn matchar OpenDotas localized_name normaliserat;
+// hjaltar som saknas i appen (t.ex. Bex & Bogg) far OpenDota-namnet.
+async function gsiHeroToAppName(internalName) {
+  const od = (await heroInternalNameMap())[internalName];
+  if (!od) return null;
+  const appName = Object.values(appHeroIdToName()).find(n => studioNormHero(n) === studioNormHero(od));
+  return appName || od;
+}
+
+// RESERV: spelaren valde nagot annat an planen -> folj verkligheten. currentDraft
+// uppdateras, en rad appendas till currentStrategy (strategy rors aldrig) och
+// spelarens utmaning omgenereras for den nya hjalten.
+async function followActualPick(steamid64, actualHero) {
+  const alias = await findAliasBySteamId64(steamid64);
+  if (!alias) return;
+  const matches = await readMatches();
+  const match = matches.find(m => m.id === serverStatus.latestMatchId);
+  if (!match || match.openDotaMatchId) return;
+  // latestMatchId kan peka pa en gammal match (repris pa TV:n, se TODO) — rör bara en farsk
+  if (Date.now() - new Date(match.createdAt).getTime() > 3 * 60 * 60 * 1000) return;
+  const planned = match.currentDraft || match.draft || {};
+  if (!(alias in planned) || studioNormHero(planned[alias]) === studioNormHero(actualHero)) return;
+
+  const oldHero = planned[alias];
+  const isBackup = !!(match.backups && studioNormHero(match.backups[alias]) === studioNormHero(actualHero));
+  match.currentDraft = Object.assign({}, planned, { [alias]: actualHero });
+  match.currentStrategy = (match.currentStrategy || match.strategy || '')
+    + '\n\n---\n### Draftändring under draften\n**' + alias + ': ' + oldHero + ' → ' + actualHero + '**'
+    + (isBackup ? ' (planerad reserv)' : ' (eget val, inte i planen)');
+  await writeMatches(matches);
+  console.log('[RESERV] ' + alias + ' valde ' + actualHero + ' i stallet for ' + oldHero + (isBackup ? ' (reserv)' : ''));
+  regenerateChallengeForAlias(match.id, alias, actualHero).catch(e => console.error('[RESERV] Utmaning-regen fel:', e.message));
+}
 let gsiBanCaptureState = { matchId: null, lastReq: 0 }; // ban-logg-OCR-flodet (All Pick), fragar hela HERO_SELECTION-fasen
 
 // Ersatt bannlysta/tagna hjaltar for de spelare som paverkas. Delad av bade
@@ -2697,6 +2734,22 @@ app.post('/api/gsi', async (req, res) => {
         const rHero = rMatch && (rMatch.currentDraft || rMatch.draft || {})[rAlias];
         const rBackup = rMatch && rMatch.backups && rMatch.backups[rAlias];
         if (rHero && rBackup && rBackup !== rHero) pushOverlay(rAlias, 'reserv', 'Din plan', 'Spela ' + rHero + '. Om ' + rHero + ' bannas eller tas: ' + rBackup + '.');
+      }
+    }
+
+    // ── RESERV: folj spelarens faktiska val (GSI:s hero-block visar den egna hjalten).
+    // Forst fran STRATEGY_TIME (alla val lasta i All Pick): om blocket fylls redan av en hovrad,
+    // olast hjalte under HERO_SELECTION ar overifierat (gsi-logger.js samlar in det) — utoka da.
+    // Syns hjalten forst vid PRE_GAME/GAME_IN_PROGRESS rattas draften da i stallet. ──
+    if (RESERV_ENABLED && serverStatus.latestMatchId && body.player.steamid && body.hero && body.hero.name
+        && /STRATEGY_TIME|TEAM_SHOWCASE|WAIT_FOR_MAP_TO_LOAD|PRE_GAME|GAME_IN_PROGRESS/.test(state || '')) {
+      const seenKey = serverStatus.latestMatchId + ':' + body.player.steamid;
+      if (reservActualSeen[seenKey] !== body.hero.name) {
+        reservActualSeen[seenKey] = body.hero.name;
+        const actual = await gsiHeroToAppName(body.hero.name);
+        // I ko: flera spelare kan valja samtidigt, och parallella las-skriv mot matches-binen tappar andringar
+        if (actual) reservFollowQueue = reservFollowQueue.then(() => followActualPick(body.player.steamid, actual))
+          .catch(e => console.error('[RESERV] folj-val fel:', e.message));
       }
     }
 
