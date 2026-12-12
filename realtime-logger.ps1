@@ -36,14 +36,17 @@ function Step-OpenDota {
     }
     try { $m = Invoke-RestMethod -TimeoutSec 15 -Uri ("https://api.opendota.com/api/matches/" + $id) } catch { continue } # 404 = inte klar an
     if (-not $m.start_time) { continue }
-    $end = [long]$m.start_time + [long]$m.duration
+    # Referens: nar Dota sjalv gick till POST_GAME (console.log). OpenDotas start_time+duration
+    # missar tiden fore spelstart och hamnar ~4 min for tidigt (uppmatt 2026-12-12).
+    $end = if ($s.endSeen) { $s.endSeen } else { [long]$m.start_time + [long]$m.duration }
+    $ref = if ($s.endSeen) { 'efter matchens slut' } else { 'efter OpenDotas sluttid (osaker, ~4 min fel)' }
     $mins = [math]::Round(((Get-Unix) - $end) / 60, 1)
     if (-not $s.basicAt) {
       $s.basicAt = Get-Unix
-      Add-Content -Encoding utf8 $f ((Get-Date -Format 'HH:mm:ss') + "  match $id  GRUNDDATA $mins min efter matchens slut (matchlangd " + [math]::Round($m.duration / 60) + " min)")
+      Add-Content -Encoding utf8 $f ((Get-Date -Format 'HH:mm:ss') + "  match $id  GRUNDDATA $mins min $ref (matchlangd " + [math]::Round($m.duration / 60) + " min)")
     }
     if ($m.version) {
-      Add-Content -Encoding utf8 $f ((Get-Date -Format 'HH:mm:ss') + "  match $id  PARSAD $mins min efter matchens slut")
+      Add-Content -Encoding utf8 $f ((Get-Date -Format 'HH:mm:ss') + "  match $id  PARSAD $mins min $ref")
       $s.done = $true
     } elseif (-not $s.parseReq) {
       try { Invoke-RestMethod -TimeoutSec 15 -Method Post -Uri ("https://api.opendota.com/api/request/" + $id) | Out-Null } catch {}
@@ -78,7 +81,14 @@ while ($true) {
   if ($m.Count -gt 0) {
     $mid = $m[$m.Count - 1].Groups[2].Value
     if ($mid -and $mid -ne '0' -and -not $odPending.ContainsKey($mid)) {
-      $odPending[$mid] = @{ seen = (Get-Unix); dir = $outDir; basicAt = $null; parseReq = $null; done = $false; nextAt = 0 }
+      $odPending[$mid] = @{ seen = (Get-Unix); dir = $outDir; basicAt = $null; parseReq = $null; done = $false; nextAt = 0; endSeen = $null }
+    }
+    # Matchslut = tidsstampeln pa Dotas egen POST_GAME-rad (exakt, aven om Dota stangs direkt efter)
+    $pg = [regex]::Matches($content, "(\d\d/\d\d \d\d:\d\d:\d\d) C:Gamerules: entering state 'DOTA_GAMERULES_STATE_POST_GAME'")
+    if ($pg.Count -gt 0 -and $odPending.ContainsKey($mid) -and -not $odPending[$mid].endSeen) {
+      $pgt = [datetime]::ParseExact((Get-Date -Format 'yyyy') + '/' + $pg[$pg.Count - 1].Groups[1].Value, 'yyyy/MM/dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+      $pgu = ([DateTimeOffset]$pgt).ToUnixTimeSeconds()
+      if ($pgu -ge $odPending[$mid].seen) { $odPending[$mid].endSeen = $pgu } # inte forra matchens slutrad
     }
   }
 
