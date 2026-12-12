@@ -439,7 +439,7 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
     const aiRes = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'claude-fable-5', max_tokens: 6000, messages: [{ role: 'user', content: prompt }] })
+      body: JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 6000, thinking: { type: 'between_tools' }, output_config: { effort: 'medium' }, messages: [{ role: 'user', content: prompt }] })
     });
     if (!aiRes.ok) { console.error('  Anthropic ' + aiRes.status + ': ' + (await aiRes.text()).slice(0,200)); return; }
     const data = await aiRes.json();

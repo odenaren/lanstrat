@@ -878,7 +878,7 @@ async function generateStudioForMatch(strategyMatch, force) {
     const aiRes = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': ANTHROPIC_KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'claude-fable-5', max_tokens: 6000, messages: [{ role: 'user', content: prompt }] })
+      body: JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 6000, thinking: { type: 'between_tools' }, output_config: { effort: 'medium' }, messages: [{ role: 'user', content: prompt }] })
     });
     if (!aiRes.ok) throw new Error('Anthropic ' + aiRes.status + ': ' + (await aiRes.text()).slice(0,200));
     const data = await aiRes.json();
@@ -2348,7 +2348,7 @@ async function callClaude(prompt, maxTokens = 1500) {
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({ model: 'claude-fable-5', max_tokens: maxTokens, messages: [{ role: 'user', content: prompt }] })
+    body: JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: maxTokens, thinking: { type: 'between_tools' }, output_config: { effort: 'medium' }, messages: [{ role: 'user', content: prompt }] })
   });
   const data = await response.json();
   if (data.error) throw new Error(data.error.message);

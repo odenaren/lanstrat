@@ -53,7 +53,7 @@ const prompt = 'You are designing light effects for an RGBA strobe light at a pr
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'x-api-key': KEY, 'anthropic-version': '2023-06-01', 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'claude-fable-5', max_tokens: 4000, messages: [{ role: 'user', content: prompt }] })
+    body: JSON.stringify({ model: 'claude-sonnet-5-5', max_tokens: 4000, thinking: { type: 'between_tools' }, output_config: { effort: 'medium' }, messages: [{ role: 'user', content: prompt }] })
   });
   if (!res.ok) { console.error('Anthropic ' + res.status + ': ' + await res.text()); process.exit(1); }
   const data = await res.json();
