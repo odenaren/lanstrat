@@ -1669,6 +1669,17 @@ function challengeLevels(ch) {
 
 // Variation: utmaningens "typnyckel" (samma metric/item/minut = samma utmaning i praktiken)
 // och kategori. Anvands for att inte ge en spelare samma sak match efter match (Blink pa Axe...).
+// Mått som finns i OpenDotas GRUNDDATA, dvs direkt efter matchslut (verifierat 2026-12-12 mot
+// oparsad match 9138671160; parsningen tog 11 min). LAN-matcher (matchMode != 'season') far bara
+// dessa — det ar ~5 min mellan matcherna och utfallet ska visas innan nasta borjar.
+const CHALLENGE_BASIC_METRICS = new Set(['kills', 'deaths', 'assists', 'last_hits', 'denies', 'gold_per_min', 'xp_per_min',
+  'net_worth', 'gold_spent', 'level', 'hero_damage', 'tower_damage', 'hero_healing', 'kda']);
+function challengeBasicOnly(match) { return !match || match.matchMode !== 'season'; }
+function basicMetricMenu() {
+  const out = {};
+  Object.keys(CHALLENGE_METRICS).forEach(k => { if (CHALLENGE_BASIC_METRICS.has(k)) out[k] = CHALLENGE_METRICS[k]; });
+  return out;
+}
 function challengeKey(c) { return c.metric + (c.item ? ':' + c.item : ''); }
 const CHALLENGE_CATEGORIES = {
   kamp: ['kills', 'hero_kills', 'assists', 'kda', 'teamfight_participation'],
@@ -1844,10 +1855,12 @@ async function generateChallengesForMatch(matchId) {
   aliases.forEach(a => { history[a] = recentChallengesFor(matches, a, matchId, 5); });
   const forbidden = {};
   aliases.forEach(a => { forbidden[a] = history[a].slice(0, 3).map(h => h.key); });
+  const basicOnly = challengeBasicOnly(match);
+  const catOk = c => !basicOnly || CHALLENGE_CATEGORIES[c].some(m => CHALLENGE_BASIC_METRICS.has(m));
   const historyTxt = aliases.map(a => {
     const h = history[a];
     const usedCats = h.slice(0, 4).map(x => x.cat);
-    const fresh = Object.keys(CHALLENGE_CATEGORIES).filter(c => !usedCats.includes(c));
+    const fresh = Object.keys(CHALLENGE_CATEGORIES).filter(c => !usedCats.includes(c) && catOk(c));
     return a + ' (spelar ' + draft[a] + '): ' + (h.length
       ? 'senaste: ' + h.map(x => '[' + x.key + ' pa ' + x.hero + (x.level ? ', klarade niva ' + x.level : '') + '] "' + x.text + '"').join('; ')
         + ' | FORBJUDET nu: ' + forbidden[a].join(', ') + ' | frascha kategorier: ' + fresh.join(', ')
@@ -1865,11 +1878,13 @@ async function generateChallengesForMatch(matchId) {
     + '\n- Niva 3: nastan omojlig — en exceptionell insats som bara hander valdigt sallan.'
     + '\n\nKALIBRERING (viktigt): trosklarna maste vara realistiska for DENNA SPECIFIKA matchplan, inte en generisk 40-45-minutersmatch. Om STRATEGI nedan har ett vinstvillkor som sager matchen ska vara avgjord tidigt (t.ex. fore minut 25-30), sank alla kumulativa mal (last hits, assists, kills, wards, skada) i motsvarande grad — anta ALDRIG en lang match om planen sager annat. Matcha ocksa farm-/CS-/skademal mot hjaltens FAKTISKA roll i strategin: en utility- eller nuke-hjalte (t.ex. en gank-/roam-mid) ska inte fa samma CS-krav som en ren farm-carry.'
     + '\n\nAVSLOJA ALDRIG lagets hemliga strategi, arketyp eller spelstil i utmaningstexten — texten visas for spelaren FORE matchen. Handla bara om spelarens egen prestation (t.ex. "Farma hart och sakert" ar okej, "Kor deathball-planen" ar INTE okej).'
-    + '\n\nDu kan valja EN av FYRA utmaningstyper per spelare — VARIERA typerna mellan spelarna, gor det inte enformigt:'
-    + '\n1) VANLIG metric — {"metric":"nyckel","op":">="/"<=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(CHALLENGE_METRICS)
+    + (basicOnly
+      ? '\n\nLAN-REGEL: resultatet visas direkt efter matchen, sa BARA dessa tva typer och BARA menyerna nedan (inga wards, stuns, item-tider eller minut-mal). VARIERA mellan spelarna:'
+      : '\n\nDu kan valja EN av FYRA utmaningstyper per spelare — VARIERA typerna mellan spelarna, gor det inte enformigt:')
+    + '\n1) VANLIG metric — {"metric":"nyckel","op":">="/"<=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(basicOnly ? basicMetricMenu() : CHALLENGE_METRICS)
     + '\n2) DECIMAL-metric (samma form, decimaltal tillatna): ' + JSON.stringify(CHALLENGE_FLOAT_METRICS)
-    + '\n3) TIMELINE vid en viss minut — lagg till "at" (minut): {"metric":"<timeline-nyckel>","at":<minut>,"op":">=","levels":[n1,n2,n3]}. Valj den minut som passar hjaltens och rollens tempo (allt fran tidig lane till mid game), inte en standardminut. Menyer: ' + JSON.stringify(CHALLENGE_TIMELINE_METRICS)
-    + '\n4) ITEM-TIMING — kop ett hjaltviktigt item fore en viss minut: {"metric":"item_timing","item":"nyckel","op":"<=","levels":[m1,m2,m3]} (levels ar MINUTER, MASTE falla eftersom tidigare=svarare). Valj ett item som verkligen ar ett powerspike for just den hjalten. Item-meny: ' + JSON.stringify(CHALLENGE_ITEMS)
+    + (basicOnly ? '' : '\n3) TIMELINE vid en viss minut — lagg till "at" (minut): {"metric":"<timeline-nyckel>","at":<minut>,"op":">=","levels":[n1,n2,n3]}. Valj den minut som passar hjaltens och rollens tempo (allt fran tidig lane till mid game), inte en standardminut. Menyer: ' + JSON.stringify(CHALLENGE_TIMELINE_METRICS)
+    + '\n4) ITEM-TIMING — kop ett hjaltviktigt item fore en viss minut: {"metric":"item_timing","item":"nyckel","op":"<=","levels":[m1,m2,m3]} (levels ar MINUTER, MASTE falla eftersom tidigare=svarare). Valj ett item som verkligen ar ett powerspike for just den hjalten. Item-meny: ' + JSON.stringify(CHALLENGE_ITEMS))
     + '\n\nop-regler: ">=" (minst) for det mesta, "<=" for deaths/buybacks/life_state_dead/pings-lugn OCH alltid for item_timing.'
     + '\n"levels" ordnas alltid niva 1 -> niva 3. For op ">=" ska vardena STIGA (niva 3 hogst); for op "<=" ska de SJUNKA (niva 3 lagst).'
     + '\n\nVARIATION (viktigt — samma utmaning varje match ar trakigt): spelarna spelar ofta samma hjalte. Ge ALDRIG en spelare en metric/item som star under FORBJUDET nu. '
@@ -1891,17 +1906,18 @@ async function generateChallengesForMatch(matchId) {
   if (!valid.length) throw new Error('Inga giltiga utmaningar i AI-svaret');
 
   // Upprepning trots forbudet -> ETT kort omforsok for just de spelarna; misslyckas det behalls originalet
-  const repeats = valid.filter(c => forbidden[c.alias].includes(challengeKey(c)));
+  const breaksRule = c => forbidden[c.alias].includes(challengeKey(c)) || (basicOnly && !CHALLENGE_BASIC_METRICS.has(c.metric));
+  const repeats = valid.filter(breaksRule);
   if (repeats.length) {
-    console.log('[Utmaning] Upprepning, gor om: ' + repeats.map(c => c.alias + ' ' + challengeKey(c)).join(', '));
+    console.log('[Utmaning] Upprepning/utanfor LAN-menyn, gor om: ' + repeats.map(c => c.alias + ' ' + challengeKey(c)).join(', '));
     try {
-      const fixPrompt = prompt + '\n\nDitt forra svar gav dessa spelare en FORBJUDEN utmaning: '
+      const fixPrompt = prompt + '\n\nDitt forra svar gav dessa spelare en FORBJUDEN utmaning (upprepning' + (basicOnly ? ' eller ett matt utanfor LAN-menyn' : '') + '): '
         + repeats.map(c => c.alias + ' (' + challengeKey(c) + ', forbjudet: ' + forbidden[c.alias].join(', ') + ')').join('; ')
         + '. Svara med samma JSON-format men BARA for dessa spelare, med en annan metric/item.';
       const t2 = (await callClaude(fixPrompt, 800)).replace(/```json|```/g, '').trim();
       const p2 = JSON.parse(t2.slice(t2.indexOf('{'), t2.lastIndexOf('}') + 1));
       (p2.challenges || []).forEach(c => {
-        if (!c || !validChallengeShape(c) || !repeats.some(r => r.alias === c.alias) || forbidden[c.alias].includes(challengeKey(c))) return;
+        if (!c || !validChallengeShape(c) || !repeats.some(r => r.alias === c.alias) || breaksRule(c)) return;
         valid = valid.map(v => v.alias === c.alias ? c : v);
       });
     } catch (e) { console.log('[Utmaning] Omforsok misslyckades: ' + e.message); }
@@ -1939,6 +1955,7 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
         ? 'Spelaren valde SJALV en hjalte utanfor planen (varken forstaval eller reserv). Rollen kan ha andrats: bedom rollen utifran vad hjalten faktiskt brukar spela, inte enbart rollen strategin gav. '
         : 'Spelarens planerade hjalte bannades/togs och ersattes. ';
     const benchTxt = await challengeBenchmarkBlock([[alias, newHero]]);
+    const basicOnly = challengeBasicOnly(match);
     const prompt = 'Du ar utmaningsgeneratorn for en Dota 2-LAN-kvall. En spelares hjalte har just bytts mitt i draften. ' + why + '\n\n'
       + 'HUVUDREGEL: sa FA utmaningar som mojligt ska andras — spelaren har redan sett sin utmaning. '
       + 'NUVARANDE UTMANING: ' + oldChTxt + '\n'
@@ -1950,11 +1967,11 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
       + 'niva 1 = redan ganska svar (aldrig gratis), niva 2 = svar, niva 3 = nastan omojlig (en exceptionell insats som sallan hander).\n\n'
       + 'KALIBRERING (viktigt): trosklarna maste vara realistiska for DENNA SPECIFIKA matchplan, inte en generisk 40-45-minutersmatch. Om STRATEGI nedan har ett vinstvillkor som sager matchen ska vara avgjord tidigt, sank alla kumulativa mal i motsvarande grad. Matcha farm-/CS-/skademal mot hjaltens FAKTISKA roll — en utility-/nuke-hjalte ska inte fa samma CS-krav som en ren farm-carry.\n\n'
       + 'AVSLOJA ALDRIG lagets hemliga strategi, arketyp eller spelstil i utmaningstexten — texten visas for spelaren FORE matchen.\n\n'
-      + 'Valj EN av FYRA typer som passar den nya hjalten:'
-      + '\n1) VANLIG metric — {"metric":"nyckel","op":">="/"<=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(CHALLENGE_METRICS)
+      + (basicOnly ? 'LAN-REGEL: resultatet visas direkt efter matchen — BARA dessa tva typer och menyer (inga wards, stuns, item-tider eller minut-mal). En nuvarande utmaning utanfor menyn ska ALDRIG behallas:' : 'Valj EN av FYRA typer som passar den nya hjalten:')
+      + '\n1) VANLIG metric — {"metric":"nyckel","op":">="/"<=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(basicOnly ? basicMetricMenu() : CHALLENGE_METRICS)
       + '\n2) DECIMAL-metric: ' + JSON.stringify(CHALLENGE_FLOAT_METRICS)
-      + '\n3) TIMELINE vid minut "at": {"metric":"<timeline-nyckel>","at":<minut>,"op":">=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(CHALLENGE_TIMELINE_METRICS)
-      + '\n4) ITEM-TIMING (kop fore minut): {"metric":"item_timing","item":"nyckel","op":"<=","levels":[m1,m2,m3]} (minuter, fallande) — powerspike-item for hjalten. Item-meny: ' + JSON.stringify(CHALLENGE_ITEMS)
+      + (basicOnly ? '' : '\n3) TIMELINE vid minut "at": {"metric":"<timeline-nyckel>","at":<minut>,"op":">=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(CHALLENGE_TIMELINE_METRICS)
+      + '\n4) ITEM-TIMING (kop fore minut): {"metric":"item_timing","item":"nyckel","op":"<=","levels":[m1,m2,m3]} (minuter, fallande) — powerspike-item for hjalten. Item-meny: ' + JSON.stringify(CHALLENGE_ITEMS))
       + '\nop-regler: "<=" for deaths/buybacks/life_state_dead OCH alltid for item_timing, annars ">=".'
       + '\n"levels" ordnas niva 1 -> niva 3. For op ">=" ska vardena STIGA; for op "<=" ska de SJUNKA.'
       + benchTxt
@@ -1970,6 +1987,7 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
     const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
     if (parsed.keep === true) { console.log('[GSI] Utmaning behalls for', alias, '(' + newHero + ', ' + (reason || 'ban') + '):', oldCh.text); return; }
     if (!validChallengeShape(parsed)) return;
+    if (basicOnly && !CHALLENGE_BASIC_METRICS.has(parsed.metric)) { console.log('[GSI] Omgenererad utmaning utanfor LAN-menyn for', alias, '(' + parsed.metric + ') — behaller den gamla'); return; }
 
     // Las om binen — annan skrivning kan ha hunnit fore under AI-anropet
     const fresh = await readMatches();
