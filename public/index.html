@@ -653,6 +653,30 @@ function heroName(id){ const h=HERO_LIST.find(x=>x.id===id); return h?h.name:nul
 
 // ===================== STATE =====================
 const API = '/api';
+// RESERV: reservhjalte per spelare (TODO.md). Satt false for att stanga av helt —
+// allt som hor till funktionen ar markerat med RESERV (har, tv.html och server.js).
+const RESERV_ENABLED = true;
+// RESERV: plocka ut och validera RESERV_JSON-blocket. Lita aldrig blint pa AI:n —
+// reserven maste vara en riktig hjalte, finnas i spelarens pool (om poolen inte ar tom),
+// inte vara nagons draftval och inte forekomma tva ganger. Ogiltiga stryks tyst.
+function parseReservBlock(text, draft, activePlayers) {
+  var out = {};
+  var mm = text.match(/RESERV_JSON_START\s*({[\s\S]*?})\s*RESERV_JSON_END/);
+  if(!mm) return out;
+  var raw; try { raw = JSON.parse(mm[1]); } catch(e) { return out; }
+  var norm = function(s){ return String(s||'').toLowerCase().replace(/[^a-z]/g,''); };
+  var taken = new Set(Object.keys(draft).map(function(a){ return norm(draft[a]); }));
+  Object.keys(draft).forEach(function(alias){
+    var h = HERO_LIST.find(function(x){ return norm(x.name) === norm(raw[alias]); });
+    if(!h || taken.has(norm(h.name))) return;
+    var p = (activePlayers||[]).find(function(x){ return x.name === alias; });
+    var pool = (p && p.heroes) || [];
+    if(pool.length && pool.indexOf(h.id) === -1) return;
+    out[alias] = h.name;
+    taken.add(norm(h.name));
+  });
+  return out;
+}
 let players = [];
 let currentPlayer = null;
 let currentSelected = new Set();
@@ -1535,6 +1559,10 @@ async function generateStrategy() {
     + '\n\nDRAFT_JSON_START'
     + '\n{"name":"Unikt strateginamn pa svenska baserat pa hjaltar och spelstil (max 5 ord, INTE arketypens namn)","draft":{"SPELARNAMN":"Hjaltnamn"}}'
     + '\nDRAFT_JSON_END'
+    + (RESERV_ENABLED ? '\n\nRESERV_JSON_START'
+      + '\n{"SPELARNAMN":"Hjaltnamn"}'
+      + '\nRESERV_JSON_END'
+      + '\n[RESERV: EN reservhjalte per spelare, ur SAMMA spelares hero pool, som fyller samma roll i planen om forstavalet bannas eller tas. Ingen hjalte fran draften ovan och ingen hjalte tva ganger. Namn exakt som i hero pools. Namn inte reservhjaltarna i strategitexten.]' : '')
     + '\n\nKAPTENSBRIEFING_START'
     + '\n[MAX 4 meningar. Kaptenen laser hogt. Vem spelar vad, spelstil, win condition. Enkelt. Om sasongsfacitet ger en naturlig vinkel (revanschchans pa en hjalte, pagaende svit) - vav in EN sadan personlig detalj.]'
     + '\nKAPTENSBRIEFING_END'
@@ -1582,6 +1610,9 @@ async function generateStrategy() {
       }
       cleanText=text.replace(/DRAFT_JSON_START[\s\S]*?DRAFT_JSON_END\s*/,'').trim();
     }
+    // RESERV: reservhjaltar (blocket tas alltid bort ur texten, aven om flaggan ar av)
+    var reservDraft = RESERV_ENABLED ? parseReservBlock(text, currentDraft, active) : {};
+    cleanText = cleanText.replace(/RESERV_JSON_START[\s\S]*?RESERV_JSON_END\s*(\[RESERV:[^\]]*\]\s*)?/,'').trim();
     // Extract captain briefing
     let briefing='';
     const briefMatch=cleanText.match(/KAPTENSBRIEFING_START\s*([\s\S]*?)\s*KAPTENSBRIEFING_END/);
@@ -1620,6 +1651,7 @@ async function generateStrategy() {
       fightCard:seasonStats.map(function(s){ return {name:s.name, w:s.w, l:s.l, streak:s.streak, sType:s.sType}; }),
       captainNotes:captainNotes,
       draft:currentDraft,
+      backups:reservDraft, // RESERV
       name:strategyName,
       wildcard:isWildcard,
       style:chosenStyle.name,
@@ -2060,6 +2092,17 @@ async function loadNow() {
       var what = document.createElement('span');
       what.style.cssText = 'margin-left:auto;color:var(--text-dim);font-size:13px;font-family:var(--mono)';
       what.textContent = draft[alias];
+      // RESERV: visa reservhjalten (inte om den redan blivit spelarens hjalte)
+      var rsv = RESERV_ENABLED && cur.backups ? cur.backups[alias] : null;
+      if(rsv && rsv !== draft[alias]) {
+        what.textContent = '';
+        what.style.textAlign = 'right';
+        what.appendChild(document.createTextNode(draft[alias]));
+        var rsvEl = document.createElement('div');
+        rsvEl.style.cssText = 'font-size:11px;opacity:.75';
+        rsvEl.textContent = 'reserv: ' + rsv;
+        what.appendChild(rsvEl);
+      }
       row.appendChild(who); row.appendChild(what);
       dl.appendChild(row);
     });
@@ -2508,6 +2551,8 @@ async function replaceAllBanned() {
     'ERSATT: ' + bannedList,
     'POOLER: ' + poolList,
     'EJ VALBARA: ' + [...currentBanned].join(', '),
+    // RESERV: planerad reserv ar forstahandsvalet om den fortfarande ar valbar
+    (RESERV_ENABLED && m.backups ? 'PLANERADE RESERVER (valj dessa i forsta hand om de inte ar EJ VALBARA): ' + bannedPlayers.map(function(bp){ return m.backups[bp.name] ? bp.name + ': ' + m.backups[bp.name] : null; }).filter(Boolean).join(', ') : ''),
     '',
     'Svara ENDAST med ersattningarna, en rad per spelare:',
     '**[SPELARNAMN]: [NY HJALTE]** — en mening om varfor och hur hjalten fyller samma roll i planen.',

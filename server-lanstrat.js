@@ -2079,6 +2079,8 @@ app.post('/api/matches', async (req, res) => {
       enemies: [],
       items: null
     };
+    // RESERV: reservhjalte per spelare ({ALIAS: hjalte}), validerad i index.html
+    if (RESERV_ENABLED && req.body.backups && typeof req.body.backups === 'object') match.backups = req.body.backups;
     matches.unshift(match);
     await writeMatches(matches);
     serverStatus.latestMatchId = match.id;
@@ -2478,6 +2480,10 @@ let gsiCaptureState = { matchId: null, done: false, byAlias: {} };
 let gsiCaptureAccum = { matchId: null, bySide: {} };
 const GSI_CAPTURE_MAX_ATTEMPTS = 8; // per spelare; hojt fran 3 (2026-07-26): en osaker slot fladdrade och gav upp for tidigt
 const GSI_CAPTURE_COLLECT_MS = 8000; // deltraff (3-4/5) vantar sa har lange pa fler skarmar innan den genererar; full 5/5 genererar direkt
+// RESERV: reservhjalte per spelare (TODO.md). Satt false for att stanga av helt —
+// allt som hor till funktionen ar markerat med RESERV (har, index.html och tv.html).
+const RESERV_ENABLED = true;
+let reservPushed = { matchId: null, aliases: {} }; // en overlay-push per spelare och match
 let gsiBanCaptureState = { matchId: null, lastReq: 0 }; // ban-logg-OCR-flodet (All Pick), fragar hela HERO_SELECTION-fasen
 
 // Ersatt bannlysta/tagna hjaltar for de spelare som paverkas. Delad av bade
@@ -2509,7 +2515,10 @@ async function applyNewlyUnavailableHeroes(newlyUnavailable) {
     + 'STRATEGI (valj hjaltar som passar denna win condition och spelstil): ' + (match.currentStrategy || match.strategy || '').substring(0, 800) + '\n\n'
     + 'ERSATT: ' + bannedList + '\n'
     + 'POOLER: ' + poolList + '\n'
-    + 'EJ VALBARA: ' + [...gsiSeenUnavailable].join(', ') + '\n\n'
+    + 'EJ VALBARA: ' + [...gsiSeenUnavailable].join(', ') + '\n'
+    // RESERV: planerad reserv ar forstahandsvalet om den fortfarande ar valbar
+    + (RESERV_ENABLED && match.backups ? 'PLANERADE RESERVER (valj dessa i forsta hand om de inte ar EJ VALBARA): ' + affected.filter(a => match.backups[a]).map(a => a + ': ' + match.backups[a]).join(', ') + '\n' : '')
+    + '\n'
     + 'Svara ENDAST med ersattningarna, en rad per spelare:\n'
     + '**[SPELARNAMN]: [NY HJALTE]** — en mening om varfor och hur hjalten fyller samma roll i planen.\n'
     + 'Skriv INGET annat — ingen omskriven strategi, ingen inledning.\n\n'
@@ -2678,6 +2687,19 @@ app.post('/api/gsi', async (req, res) => {
     // — darfor fragar vi ofta under hela HERO_SELECTION och later
     // gsiSeenUnavailable ackumulera over flera avlasningar, samma monster
     // som CM-blocket ovan.
+    // ── RESERV: visa spelarens plan + reservhjalte i overlayn nar hjaltevalet borjar ──
+    if (RESERV_ENABLED && state === 'DOTA_GAMERULES_STATE_HERO_SELECTION' && serverStatus.latestMatchId && body.player.steamid) {
+      if (reservPushed.matchId !== serverStatus.latestMatchId) reservPushed = { matchId: serverStatus.latestMatchId, aliases: {} };
+      const rAlias = await findAliasBySteamId64(body.player.steamid);
+      if (rAlias && !reservPushed.aliases[rAlias]) {
+        reservPushed.aliases[rAlias] = true;
+        const rMatch = (await readMatches()).find(m => m.id === serverStatus.latestMatchId);
+        const rHero = rMatch && (rMatch.currentDraft || rMatch.draft || {})[rAlias];
+        const rBackup = rMatch && rMatch.backups && rMatch.backups[rAlias];
+        if (rHero && rBackup && rBackup !== rHero) pushOverlay(rAlias, 'reserv', 'Din plan', 'Spela ' + rHero + '. Om ' + rHero + ' bannas eller tas: ' + rBackup + '.');
+      }
+    }
+
     if (state === 'DOTA_GAMERULES_STATE_HERO_SELECTION' && serverStatus.latestMatchId && body.player.steamid) {
       if (gsiBanCaptureState.matchId !== serverStatus.latestMatchId) {
         gsiBanCaptureState = { matchId: serverStatus.latestMatchId, lastReq: 0 };

@@ -365,6 +365,7 @@ html,body{width:100%;height:100%;background:var(--bg);color:var(--text);font-fam
       <div id="hero-img-wrap"><img id="hero-img-tv" src="" alt=""><div class="hero-shine" id="hero-shine"></div></div>
       <div id="hero-name-tv"></div>
       <div id="player-name-tv"></div>
+      <div id="reserv-tv" style="font-size:clamp(12px,1.4vw,18px);color:var(--text-dim);letter-spacing:.2em;text-transform:uppercase;margin-top:10px;opacity:.7"></div><!-- RESERV -->
     </div>
     <div id="pick-counter"></div>
   </div>
@@ -902,6 +903,9 @@ async function runReveal(matchId, gameNumber) {
     shineEl.style.animation = 'none';
     document.getElementById('hero-name-tv').textContent = heroName || '?';
     document.getElementById('player-name-tv').textContent = playerName;
+    // RESERV: reservhjalte under spelarnamnet (tom rad om matchen saknar reserv)
+    var rsvTv = m.backups && m.backups[playerName] && m.backups[playerName] !== heroName ? m.backups[playerName] : '';
+    document.getElementById('reserv-tv').textContent = rsvTv ? 'Backup: ' + rsvTv : '';
     document.getElementById('pick-counter').textContent = (i+1) + ' / ' + playerNames.length;
 
     show('hero-reveal');
