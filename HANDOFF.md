@@ -52,6 +52,11 @@ git-identitet finns på datorn). Pusha till `dev` enligt `CLAUDE.md`.
    en spelare som valt annat än planen blev annars namnlös = "motståndare" i prompten. Samma i `generate-studio.js`
    (läser spelarbinen om `JSONBIN_PLAYERS_ID` finns i `.env`).
 
+**Eftersatta arketyper:** en arketyp som inte spelats på 25 matcher är alltid med bland de tre kandidaterna;
+efter 45 matcher tvingas den fram som enda alternativ (högst en tvingad per 5 matcher, flaggan
+`archetypeForced` sparas på matchen). 12 arketyper lades till 2026-07-11 och har knappt spelats.
+Simulering från juli-historiken: alla 22 spelas inom 60 matcher, ca 4 av dem tvingade.
+
 **Arketypen hålls hemlig i texten:** `ARCHETYPE_LEAKS` i index.html listar per arketyp de ord som avslöjar
 den (namnet/etiketten, inte vanliga Dota-ord som "gank"). Prompten förbjuder dem, och efter svaret letar
 `archetypeLeakSentences` upp meningar som ändå har dem (strategi, briefing sv/en, announcer, tagline, namn).

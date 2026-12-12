@@ -2139,6 +2139,7 @@ app.post('/api/matches', async (req, res) => {
       hypeSpoken: hypeSpoken || '',
       hypeTagline: hypeTagline || '',
       hypeAngle: req.body.hypeAngle || null, // announcerns vinkel — index.html undviker samma vinkel tre matcher i rad
+      archetypeForced: req.body.archetypeForced === true, // arketypen tvingades fram (eftersatt) — index.html tillater hogst en per 5 matcher
       keyPlayer: req.body.keyPlayer || null, // kvallens nyckelspelare i strategin — roteras i index.html
       fightCard: fightCard || null,
       captainNotes: captainNotes || '',

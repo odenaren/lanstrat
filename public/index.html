@@ -1626,6 +1626,19 @@ async function generateStrategy() {
   var shuffledArch = availableArchetypes.slice();
   for(var si = shuffledArch.length - 1; si > 0; si--){ var sj = Math.floor(Math.random() * (si + 1)); var st = shuffledArch[si]; shuffledArch[si] = shuffledArch[sj]; shuffledArch[sj] = st; }
   var archetypeCandidates = shuffledArch.slice(0, 3);
+  // Eftersatta arketyper: AI:n valjer bort de som sallan passar, sa de kan forsvinna helt.
+  // Ej spelad pa ARCH_OFFER_AFTER matcher -> alltid med bland kandidaterna; pa ARCH_FORCE_AFTER
+  // -> tvingas fram som enda alternativ. Simulerat (skev AI, 200 matcher): langsta glapp ~50
+  // matcher istallet for ~190, tvingad i <10 % av matcherna.
+  var ARCH_OFFER_AFTER = 25, ARCH_FORCE_AFTER = 45;
+  function archGap(a){ var at = newestFirst.findIndex(function(m){ return m.archetype === a.id; }); return at === -1 ? newestFirst.length : at; }
+  // shuffledArch ar redan slumpad -> lika eftersatta turas om slumpvis. Hogst en tvingad arketyp
+  // per 5 matcher, annars tvingas nyligen tillagda (aldrig spelade) fram match efter match.
+  var overdueArch = shuffledArch.slice().sort(function(a, b){ return archGap(b) - archGap(a); })[0];
+  var forcedRecently = newestFirst.slice(0, 5).some(function(m){ return m.archetypeForced; });
+  var archetypeForced = !!(overdueArch && archGap(overdueArch) >= ARCH_FORCE_AFTER && !forcedRecently);
+  if(archetypeForced) archetypeCandidates = [overdueArch];
+  else if(overdueArch && archGap(overdueArch) >= ARCH_OFFER_AFTER && archetypeCandidates.indexOf(overdueArch) === -1) archetypeCandidates = [overdueArch].concat(archetypeCandidates.slice(0, 2));
   var chosenArchetype = archetypeCandidates[0]; // ersatts av AI:ns val efter svaret, om det ar ett av de tre
 
   // Nyckelspelare: roteras sa alla far vara i fokus — den aktiva spelare som var nyckel for langst
@@ -1637,7 +1650,7 @@ async function generateStrategy() {
   var keyPlayer = keyQueue[0].name;
 
   var prompt = 'Du ar en Dota 2 draft-expert. ' + n + ' spelare ska spela en match.' + wildcardInstruction
-    + '\n\nSPELSTIL (hemlig - avsloja den inte i texten): valj EN av dessa tre spelstilar — den som passar hero pools, laning och laget bast ikvall — och folj den fullt ut. Ange dess id som "arketyp" i DRAFT_JSON. Spelstilens namn ar hemligt: beskriv VAD spelarna ska gora med egna ord, men skriv ALDRIG dessa ord nagonstans (strategi, briefing, announcer, tagline, namn): ' + archetypeCandidates.map(function(a){ return (ARCHETYPE_LEAKS[a.id] || {words:[]}).words.join(', '); }).filter(Boolean).join(', ') + '.\n'
+    + '\n\nSPELSTIL (hemlig - avsloja den inte i texten): ' + (archetypeCandidates.length === 1 ? 'spela denna spelstil ikvall och folj den fullt ut, aven om poolerna inte ar idealiska.' : 'valj EN av dessa ' + archetypeCandidates.length + ' spelstilar — den som passar hero pools, laning och laget bast ikvall — och folj den fullt ut.') + ' Ange dess id som "arketyp" i DRAFT_JSON. Spelstilens namn ar hemligt: beskriv VAD spelarna ska gora med egna ord, men skriv ALDRIG dessa ord nagonstans (strategi, briefing, announcer, tagline, namn): ' + archetypeCandidates.map(function(a){ return (ARCHETYPE_LEAKS[a.id] || {words:[]}).words.join(', '); }).filter(Boolean).join(', ') + '.\n'
     + archetypeCandidates.map(function(a){ return '- ' + a.id + ': ' + a.instruction; }).join('\n')
     + '\n\nNYCKELSPELARE IKVALL: ' + keyPlayer + '. Bygg planen sa att ' + keyPlayer + ' har den avgorande uppgiften (i vilken roll som helst, aven support) och namn det tydligt i strategin.'
     + '\n\nSIGNATURDRAG: oavsett presentationsstil ska strategin innehalla ETT namngivet signaturdrag — ett konkret moment laget kan ropa ut och minnas efterat: vem gor vad, var och nar (t.ex. en smoke mot Roshan vid minut 12, eller en specifik kombo). Ett, inte flera.'
@@ -1800,7 +1813,8 @@ async function generateStrategy() {
       name:strategyName,
       wildcard:isWildcard,
       style:chosenStyle.name,
-      archetype:chosenArchetype.id
+      archetype:chosenArchetype.id,
+      archetypeForced:archetypeForced
     })});
     currentMatchId=match.id;
 
