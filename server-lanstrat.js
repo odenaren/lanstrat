@@ -1679,8 +1679,9 @@ function challengeLevels(ch) {
 // Med samma OpenDota-nivaer for alla var spridningen stor (Elsa klarade niva 1 i 32 %,
 // Jockwe niva 3 i 23 %).
 const CHALLENGE_RATE_METRICS = {
-  hero_damage_pm: { label: 'hjalteskada per minut', base: 'hero_damage', per: 1, bench: 'hero_damage_per_min' },
-  hero_healing_pm: { label: 'healing per minut', base: 'hero_healing', per: 1, bench: 'hero_healing_per_min' },
+  hero_damage_pm: { label: 'hjälteskada per minut', base: 'hero_damage', per: 1, bench: 'hero_damage_per_min' },
+  // hero_healing_pm togs bort 2026-12-12: testgenerering gav Io [7,520,873] och Abaddon [1,2,305] —
+  // healing-percentilerna ar ~0 for de flesta hjaltar, sa personlig rank blir meningslos.
   last_hits_p10: { label: 'last hits per 10 min', base: 'last_hits', per: 10, bench: 'last_hits_per_min' },
   denies_p10: { label: 'denies per 10 min', base: 'denies', per: 10, bench: 'denies_per_min' },
   kills_p10: { label: 'kills per 10 min', base: 'kills', per: 10, bench: 'kills_per_min' },
@@ -1789,8 +1790,10 @@ async function playerRanks(player, def) {
 function composeCalibratedText(flavor, c) {
   const def = CHALLENGE_CALIBRATED[c.metric];
   const head = String(flavor || '').replace(/[\s.:!,-]+$/, '').trim();
-  const goal = (def.lowerBetter ? 'hogst ' : 'minst ') + c.levels[0] + ' ' + def.label;
-  return head ? head + ': ' + goal : goal.charAt(0).toUpperCase() + goal.slice(1);
+  const num = String(c.levels[0]).replace('.', ','); // svensk decimal
+  const goal = (def.lowerBetter ? 'högst ' : 'minst ') + num + ' ' + def.label;
+  // Slagordet kan sjalvt innehalla kolon -> skilj malet med tankstreck da
+  return head ? head + (head.includes(':') ? ' — ' : ': ') + goal : goal.charAt(0).toUpperCase() + goal.slice(1);
 }
 
 // Mått som finns i OpenDotas GRUNDDATA, dvs direkt efter matchslut (verifierat 2026-12-12 mot
@@ -1826,7 +1829,7 @@ const CHALLENGE_CATEGORIES = {
   farm: ['last_hits', 'denies', 'gold_per_min', 'xp_per_min', 'net_worth', 'gold_spent', 'neutral_kills', 'ancient_kills', 'level', 'lane_efficiency_pct', 'last_hits_p10', 'denies_p10'],
   skada_objectives: ['hero_damage', 'tower_damage', 'tower_kills', 'roshan_kills', 'courier_kills', 'hero_damage_pm'],
   vision_stack: ['obs_placed', 'sen_placed', 'purchase_ward_observer', 'purchase_ward_sentry', 'dewards', 'camps_stacked', 'creeps_stacked'],
-  utility: ['stuns', 'hero_healing', 'purchase_tpscroll', 'rune_pickups', 'actions_per_min', 'pings', 'hero_healing_pm'],
+  utility: ['stuns', 'hero_healing', 'purchase_tpscroll', 'rune_pickups', 'actions_per_min', 'pings', ],
   overlevnad: ['deaths', 'life_state_dead', 'buyback_count', 'deaths_p10'],
   tidig_tempo: ['lh_t', 'gold_t', 'xp_t', 'dn_t'],
   item_timing: ['item_timing']
@@ -2021,7 +2024,7 @@ async function generateChallengesForMatch(matchId) {
     + '\n\nKALIBRERING (viktigt): trosklarna maste vara realistiska for DENNA SPECIFIKA matchplan, inte en generisk 40-45-minutersmatch. Om STRATEGI nedan har ett vinstvillkor som sager matchen ska vara avgjord tidigt (t.ex. fore minut 25-30), sank alla kumulativa mal (last hits, assists, kills, wards, skada) i motsvarande grad — anta ALDRIG en lang match om planen sager annat. Matcha ocksa farm-/CS-/skademal mot hjaltens FAKTISKA roll i strategin: en utility- eller nuke-hjalte (t.ex. en gank-/roam-mid) ska inte fa samma CS-krav som en ren farm-carry.'
     + '\n\nAVSLOJA ALDRIG lagets hemliga strategi, arketyp eller spelstil i utmaningstexten — texten visas for spelaren FORE matchen. Handla bara om spelarens egen prestation (t.ex. "Farma hart och sakert" ar okej, "Kor deathball-planen" ar INTE okej).'
     + (basicOnly
-      ? '\n\nLAN-REGEL: BARA metrics ur menyn nedan (takt per minut / per 10 min — rattvist oavsett matchlangd). NIVAERNA RAKNAR SERVERN UT fran spelarens egen historik: satt "levels" till [0,0,0]. "text" = BARA ett kort, kul slagord UTAN siffror (max 6 ord, t.ex. med hjaltens kansla) — servern lagger till malet. hero_healing_pm bara for hjaltar som faktiskt helar. VARIERA mellan spelarna:'
+      ? '\n\nLAN-REGEL: BARA metrics ur menyn nedan (takt per minut / per 10 min — rattvist oavsett matchlangd). NIVAERNA RAKNAR SERVERN UT fran spelarens egen historik: satt "levels" till [0,0,0]. "text" = BARA ett kort, kul slagord UTAN siffror och utan kolon (max 6 ord) — servern lagger till malet. VARIERA mellan spelarna:'
       : '\n\nDu kan valja EN av FYRA utmaningstyper per spelare — VARIERA typerna mellan spelarna, gor det inte enformigt:')
     + '\n1) VANLIG metric — {"metric":"nyckel","op":">="/"<=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(basicOnly ? basicMetricMenu() : CHALLENGE_METRICS)
     + (basicOnly ? '' : '\n2) DECIMAL-metric (samma form, decimaltal tillatna): ' + JSON.stringify(CHALLENGE_FLOAT_METRICS))
@@ -2068,7 +2071,17 @@ async function generateChallengesForMatch(matchId) {
   // LAN: servern satter nivaerna fran spelarens egen historik och bygger texten
   if (basicOnly) {
     const players = await readPlayers();
-    valid = (await Promise.all(valid.map(c => finalizeLanChallenge(c, draft[c.alias], players).catch(() => null)))).filter(Boolean);
+    valid = (await Promise.all(valid.map(async c => {
+      const fin = await finalizeLanChallenge(Object.assign({}, c), draft[c.alias], players).catch(() => null);
+      if (fin) return fin;
+      // Gick inte att kalibrera -> forsta takt-matt spelaren inte haft nyligen (slagordet behalls)
+      for (const m of ['gold_per_min', 'xp_per_min', 'assists_p10', 'last_hits_p10', 'kills_p10']) {
+        if (forbidden[c.alias].includes(m)) continue;
+        const alt = await finalizeLanChallenge(Object.assign({}, c, { metric: m, levels: [0, 0, 0] }), draft[c.alias], players).catch(() => null);
+        if (alt) { console.log('[Utmaning] ' + c.alias + ': ' + c.metric + ' gick inte att kalibrera, tar ' + m); return alt; }
+      }
+      return null;
+    }))).filter(Boolean);
     if (!valid.length) throw new Error('Inga utmaningar kunde kalibreras');
   }
 
