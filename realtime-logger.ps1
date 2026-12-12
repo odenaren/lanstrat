@@ -1,9 +1,12 @@
-# Tyst bakgrundsloggare: svarar Steams GetRealtimeStats for vara vanliga matcher, och NAR syns hjaltarna?
+﻿# Tyst bakgrundsloggare: svarar Steams GetRealtimeStats for vara vanliga matcher, och NAR syns hjaltarna?
 # Startas av en Windows-uppgift vid inloggning (se install-realtime-logger.ps1). Gor ingenting medan Dota ar stangt.
 # Under en match: laser serverns id ur console.log, fragar Steam var 15:e sekund och sparar
 #   - logg.txt   (en rad per forandring: speltillstand ur console.log + hjalteid fran Steam)
 #   - svar_*.json (hela Steam-svaret, bara nar nagot andrats)
 # i Skrivbord\dhs-realtime-test\<datum>\. Nyckeln laeses fran anvandarvariabeln STEAM_API_KEY och skrivs aldrig ut.
+# OpenDota-tid: varje match-id som syns foljs (aven efter att Dota stangts) och opendota.txt far en rad nar
+#   GRUNDDATA finns (kills, LH, GPM ...) och nar matchen ar PARSAD (wards, stuns, item-tider), raknat fran
+#   matchens slut. Fragar var 30:e sekund i upp till 3 timmar; skickar en parse-begaran nar grunddatan finns.
 param(
   [string]$DotaDir = "C:\Program Files (x86)\Steam\steamapps\common\dota 2 beta\game\dota",
   [int]$IntervalSec = 15
@@ -18,8 +21,41 @@ function Read-Log {
   try { $sr = New-Object IO.StreamReader($fs); return $sr.ReadToEnd() } finally { $fs.Close() }
 }
 
+# OpenDota-matning: matchId -> @{ seen; dir; basicAt; parseReq; done; nextAt }
+$odPending = @{}
+function Get-Unix { [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() }
+function Step-OpenDota {
+  foreach ($id in @($odPending.Keys)) {
+    $s = $odPending[$id]
+    if ($s.done -or (Get-Unix) -lt $s.nextAt) { continue }
+    $s.nextAt = (Get-Unix) + 30
+    $f = Join-Path $s.dir 'opendota.txt'
+    if ((Get-Unix) - $s.seen -gt 3 * 3600) {
+      Add-Content -Encoding utf8 $f ((Get-Date -Format 'HH:mm:ss') + "  match $id  gav upp efter 3 h (grunddata: " + [bool]$s.basicAt + ", parsad: nej)")
+      $s.done = $true; continue
+    }
+    try { $m = Invoke-RestMethod -TimeoutSec 15 -Uri ("https://api.opendota.com/api/matches/" + $id) } catch { continue } # 404 = inte klar an
+    if (-not $m.start_time) { continue }
+    $end = [long]$m.start_time + [long]$m.duration
+    $mins = [math]::Round(((Get-Unix) - $end) / 60, 1)
+    if (-not $s.basicAt) {
+      $s.basicAt = Get-Unix
+      Add-Content -Encoding utf8 $f ((Get-Date -Format 'HH:mm:ss') + "  match $id  GRUNDDATA $mins min efter matchens slut (matchlangd " + [math]::Round($m.duration / 60) + " min)")
+    }
+    if ($m.version) {
+      Add-Content -Encoding utf8 $f ((Get-Date -Format 'HH:mm:ss') + "  match $id  PARSAD $mins min efter matchens slut")
+      $s.done = $true
+    } elseif (-not $s.parseReq) {
+      try { Invoke-RestMethod -TimeoutSec 15 -Method Post -Uri ("https://api.opendota.com/api/request/" + $id) | Out-Null } catch {}
+      $s.parseReq = Get-Unix
+      Add-Content -Encoding utf8 $f ((Get-Date -Format 'HH:mm:ss') + "  match $id  parse-begaran skickad")
+    }
+  }
+}
+
 $lastSig = $null
 while ($true) {
+  Step-OpenDota
   if (-not (Get-Process dota2 -ErrorAction SilentlyContinue) -or -not (Test-Path $log)) { $lastSig = $null; Start-Sleep -Seconds 30; continue }
   $key = [Environment]::GetEnvironmentVariable('STEAM_API_KEY', 'User')
   $outDir = Join-Path $baseDir (Get-Date -Format 'yyyy-MM-dd')
@@ -37,6 +73,14 @@ while ($true) {
   }
   $st = [regex]::Matches($content, "entering state '(DOTA_GAMERULES_STATE_\w+)'")
   $state = if ($st.Count) { $st[$st.Count - 1].Groups[1].Value -replace 'DOTA_GAMERULES_STATE_', '' } else { '-' }
+
+  # Varje nytt match-id fran denna Dota-session foljs mot OpenDota (Step-OpenDota ovan)
+  if ($m.Count -gt 0) {
+    $mid = $m[$m.Count - 1].Groups[2].Value
+    if ($mid -and $mid -ne '0' -and -not $odPending.ContainsKey($mid)) {
+      $odPending[$mid] = @{ seen = (Get-Unix); dir = $outDir; basicAt = $null; parseReq = $null; done = $false; nextAt = 0 }
+    }
+  }
 
   if ($m.Count -gt 0 -and $key -and $state -ne 'POST_GAME') {
     $last = $m[$m.Count - 1]
