@@ -52,8 +52,11 @@ git-identitet finns på datorn). Pusha till `dev` enligt `CLAUDE.md`.
    en spelare som valt annat än planen blev annars namnlös = "motståndare" i prompten. Samma i `generate-studio.js`
    (läser spelarbinen om `JSONBIN_PLAYERS_ID` finns i `.env`).
 
-**Känt, ej åtgärdat:** arketypens nyckelord syns ofta i strategitexten trots "hemlig" (21/35 i juli, t.ex.
-"splitpush", "trilane"). Fanns före dagens ändringar.
+**Arketypen hålls hemlig i texten:** `ARCHETYPE_LEAKS` i index.html listar per arketyp de ord som avslöjar
+den (namnet/etiketten, inte vanliga Dota-ord som "gank"). Prompten förbjuder dem, och efter svaret letar
+`archetypeLeakSentences` upp meningar som ändå har dem (strategi, briefing sv/en, announcer, tagline, namn).
+Bara de meningarna skrivs om i ett kort extra anrop (~1 s); misslyckas det behålls originalet. Juli-datan:
+14/35 strategier hade sådana ord; testade omskrivningar på 4 av dem tog bort alla.
 
 ## Pågående: motståndarhjältar utan skärmavläsning
 

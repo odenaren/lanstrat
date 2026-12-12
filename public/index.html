@@ -693,6 +693,45 @@ function repeatedNameWords(name, banned) {
     return banned.some(function(b){ return w === b || (Math.min(w.length, b.length) >= 4 && (w.indexOf(b) === 0 || b.indexOf(w) === 0)); });
   });
 }
+// Arketypen ar hemlig: ord som avslojar den (dess namn/etikett, inte vanliga Dota-ord som "gank"
+// eller "teamfight"). words = visas i prompten, re = kontrolleras i texten efter svaret.
+var ARCHETYPE_LEAKS = {
+  deathball:{words:['deathball'], re:/death[\s-]?ball/i},
+  snowball:{words:['snowball'], re:/snow[\s-]?ball/i},
+  gank:{words:['Gank & Dominate'], re:/gank\s*(&|och|and)\s*dominat/i},
+  teamfight:{words:['teamfight-strategi','teamfight-stil'], re:/team[\s-]?fight[\s-]?(strategi|stil|arketyp|plan)/i},
+  pickoff:{words:['pick-off'], re:/pick[\s-]?off/i},
+  poke:{words:['Poke & Siege'], re:/poke\s*(&|och|and)\s*siege/i},
+  lategame:{words:['Late Game Scaling'], re:/late[\s-]?game[\s-]?scaling/i},
+  splitpush:{words:['splitpush'], re:/split[\s-]?push/i},
+  chaos:{words:['chaos','kaos'], re:/chaos|kaos/i},
+  objective:{words:['Objective Control'], re:/objective[\s-]?control/i},
+  towerdive:{words:['Tower Dive Heavy'], re:/tower[\s-]?dive[\s-]?heavy/i},
+  global:{words:['Global Presence'], re:/global[\s-]?presence/i},
+  magicimmune:{words:['Magic Immune-strategi'], re:/magic[\s-]?immune[\s-]?(strategi|stil|lag|plan|lineup)/i},
+  roshan:{words:['Roshan & Aegis Timing','Aegis Timing'], re:/roshan\s*(&|och|and)\s*aegis|aegis[\s-]?timing/i},
+  vision:{words:['Vision & Info Warfare','info warfare'], re:/vision\s*(&|och|and)\s*info|info(rmation)?[\s-]?warfare/i},
+  powerspike:{words:['Powerspike Rush'], re:/power[\s-]?spike[\s-]?rush/i},
+  counterdraft:{words:['counter-draft'], re:/counter[\s-]?draft/i},
+  trilane:{words:['trilane'], re:/tri[\s-]?lane/i},
+  buybackdenial:{words:['Buyback Denial'], re:/buyback[\s-]?denial/i},
+  smokechain:{words:['Smoke Timing Chain','smoke chain'], re:/smoke[\s-]?(timing[\s-]?)?chain/i},
+  roleswap:{words:['role-swap','rollbyte'], re:/role[\s-]?swap|rollbyte/i},
+  turtlecomeback:{words:['turtle','Turtle & Comeback'], re:/turtl/i}
+};
+// Meningar/rader i texten som innehaller arketypens avslojande ord (unika, i ordning)
+function archetypeLeakSentences(text, archId) {
+  var leak = ARCHETYPE_LEAKS[archId];
+  if(!leak || !text) return [];
+  var out = [];
+  String(text).split(/\n+/).forEach(function(line){
+    line.split(/(?<=[.!?])\s+/).forEach(function(s){
+      s = s.trim();
+      if(s && leak.re.test(s) && out.indexOf(s) === -1) out.push(s);
+    });
+  });
+  return out;
+}
 let players = [];
 let currentPlayer = null;
 let currentSelected = new Set();
@@ -1598,7 +1637,7 @@ async function generateStrategy() {
   var keyPlayer = keyQueue[0].name;
 
   var prompt = 'Du ar en Dota 2 draft-expert. ' + n + ' spelare ska spela en match.' + wildcardInstruction
-    + '\n\nSPELSTIL (hemlig - avsloja den inte i texten): valj EN av dessa tre spelstilar — den som passar hero pools, laning och laget bast ikvall — och folj den fullt ut. Ange dess id som "arketyp" i DRAFT_JSON.\n'
+    + '\n\nSPELSTIL (hemlig - avsloja den inte i texten): valj EN av dessa tre spelstilar — den som passar hero pools, laning och laget bast ikvall — och folj den fullt ut. Ange dess id som "arketyp" i DRAFT_JSON. Spelstilens namn ar hemligt: beskriv VAD spelarna ska gora med egna ord, men skriv ALDRIG dessa ord nagonstans (strategi, briefing, announcer, tagline, namn): ' + archetypeCandidates.map(function(a){ return (ARCHETYPE_LEAKS[a.id] || {words:[]}).words.join(', '); }).filter(Boolean).join(', ') + '.\n'
     + archetypeCandidates.map(function(a){ return '- ' + a.id + ': ' + a.instruction; }).join('\n')
     + '\n\nNYCKELSPELARE IKVALL: ' + keyPlayer + '. Bygg planen sa att ' + keyPlayer + ' har den avgorande uppgiften (i vilken roll som helst, aven support) och namn det tydligt i strategin.'
     + '\n\nSIGNATURDRAG: oavsett presentationsstil ska strategin innehalla ETT namngivet signaturdrag — ett konkret moment laget kan ropa ut och minnas efterat: vem gor vad, var och nar (t.ex. en smoke mot Roshan vid minut 12, eller en specifik kombo). Ett, inte flera.'
@@ -1714,6 +1753,33 @@ async function generateStrategy() {
         var nd = await nr.json();
         var newName = String(nd.text || '').trim().split('\n')[0].replace(/^["'*]+|["'*.]+$/g, '').trim();
         if(newName && newName.split(/\s+/).length <= 6 && !repeatedNameWords(newName, bannedNameWords).length) strategyName = newName;
+      } catch(e) {}
+    }
+
+    // Arketypen ar hemlig: meningar som anda namnger den skrivs om i ETT kort extra anrop
+    // (bara de meningarna, resten av texten orord). Misslyckas det behalls originalet.
+    var leakFields = { strategy: cleanText, briefing: briefing, briefingEn: briefingEn, hypeSpoken: hypeSpoken, hypeTagline: hypeTagline, name: strategyName };
+    var leakSentences = [];
+    Object.keys(leakFields).forEach(function(k){
+      archetypeLeakSentences(leakFields[k], chosenArchetype.id).forEach(function(s){ if(leakSentences.indexOf(s) === -1) leakSentences.push(s); });
+    });
+    if(leakSentences.length) {
+      try {
+        var lr = await fetch('/api/strategy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({maxTokens:1500,
+          prompt:'Skriv om varje mening nedan sa att den INTE innehaller nagot av dessa ord eller varianter av dem: ' + ARCHETYPE_LEAKS[chosenArchetype.id].words.join(', ') + '. Beskriv istallet konkret vad spelarna gor. Behall sprak (svenska/engelska), ton, markdown, namn, hjaltar, siffror och ungefarlig langd. Svara ENDAST med en JSON-array med exakt ' + leakSentences.length + ' strangar i samma ordning.\n\n' + JSON.stringify(leakSentences)})});
+        var ld = await lr.json();
+        var lm = String(ld.text || '').match(/\[[\s\S]*\]/);
+        var rewritten = lm ? JSON.parse(lm[0]) : [];
+        if(Array.isArray(rewritten) && rewritten.length === leakSentences.length) {
+          leakSentences.forEach(function(orig, i){
+            var neu = String(rewritten[i] || '').trim();
+            if(!neu || ARCHETYPE_LEAKS[chosenArchetype.id].re.test(neu)) return; // fortfarande avslojande -> lat bli
+            Object.keys(leakFields).forEach(function(k){ if(leakFields[k]) leakFields[k] = leakFields[k].split(orig).join(neu); });
+          });
+          cleanText = leakFields.strategy; briefing = leakFields.briefing; briefingEn = leakFields.briefingEn;
+          hypeSpoken = leakFields.hypeSpoken; hypeTagline = leakFields.hypeTagline;
+          if(leakFields.name && leakFields.name.split(/\s+/).length <= 6) strategyName = leakFields.name;
+        }
       } catch(e) {}
     }
 
