@@ -2066,6 +2066,33 @@ async function loadNow() {
     card.appendChild(dl);
   }
 
+  // Personliga utmaningar (samma ruta som i detaljvyn, utfallen visas dar efter lankning)
+  if(nCh) {
+    var chBox = document.createElement('div');
+    chBox.style.cssText = 'background:rgba(155,89,182,.08);border:1px solid #8e44ad66;border-radius:6px;padding:14px 16px;margin-bottom:18px';
+    var chTitle = document.createElement('div');
+    chTitle.style.cssText = 'font-family:Rajdhani,sans-serif;font-size:13px;font-weight:700;text-transform:uppercase;color:#9b59b6;margin-bottom:8px';
+    chTitle.textContent = '🎯 Kvällens utmaningar';
+    chBox.appendChild(chTitle);
+    cur.challenges.forEach(function(ch){
+      var row = document.createElement('div');
+      row.style.cssText = 'font-size:13px;color:var(--text);padding:3px 0';
+      var who = document.createElement('strong');
+      who.style.cssText = 'color:var(--gold)';
+      who.textContent = ch.alias;
+      row.appendChild(who);
+      row.appendChild(document.createTextNode(' — ' + ch.text));
+      if(challengeLevelsOf(ch).length > 1) {
+        var lvl = document.createElement('div');
+        lvl.style.cssText = 'font-size:11px;color:var(--text-dim);margin-top:1px';
+        lvl.textContent = challengeLevelLine(ch);
+        row.appendChild(lvl);
+      }
+      chBox.appendChild(row);
+    });
+    card.appendChild(chBox);
+  }
+
   // Snabbatgarder (ateranvander befintliga funktioner)
   var qa = document.createElement('div');
   qa.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px';
