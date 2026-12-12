@@ -32,10 +32,11 @@ function Read-Log {
 $lastLen = -1; $lastSid = $null; $n = 0
 while ($true) {
   $now = Get-Date -Format 'HH:mm:ss'
-  $fi = Get-Item $log
-  if ($fi.Length -ne $lastLen) {
-    Write-Host "[$now] console.log: $($fi.Length) bytes (andrad $($fi.LastWriteTime.ToString('HH:mm:ss')))" -ForegroundColor DarkGray
-    $lastLen = $fi.Length
+  # Faktisk langd via oppen strom - Get-Item/LastWriteTime uppdateras ofta inte medan Dota haller filen oppen
+  $fs0 = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite'); $len = $fs0.Length; $fs0.Close()
+  if ($len -ne $lastLen) {
+    Write-Host "[$now] console.log: $len bytes" -ForegroundColor DarkGray
+    $lastLen = $len
   }
 
   $m = [regex]::Matches((Read-Log), '(\d\d/\d\d \d\d:\d\d:\d\d) LOBBY STATE RUN:.*?MatchID (\d+) at ServerID \[A:1:(\d+):(\d+)\]')
