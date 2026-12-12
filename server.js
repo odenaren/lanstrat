@@ -1669,25 +1669,165 @@ function challengeLevels(ch) {
 
 // Variation: utmaningens "typnyckel" (samma metric/item/minut = samma utmaning i praktiken)
 // och kategori. Anvands for att inte ge en spelare samma sak match efter match (Blink pa Axe...).
+// ── BALANSERADE LAN-UTMANINGAR (analys 2026-12-12, lanstrat-tools/analyze*.js) ─────────
+// Totalvarden foljer matchlangden (korrelation: natvarde 0.69, skada 0.50, deaths 0.50) —
+// en lang forlust gav latt niva 3, en kort stomp gjorde den omojlig. Per minut ar
+// korrelationen ~0.1. LAN-utmaningar anvander darfor bara takt-matt, och NIVAERNA satts av
+// servern fran spelarens egna 40 senaste matcher, normerade mot OpenDotas percentiler for
+// hjalten de ska spela. Backtest pa 3 spelare x 7 matt (walk-forward, 400+ matcher):
+// niva 1/2/3 klarades i 45/19/5 % av matcherna (mal 45/20/5), ingen cell >7 %-enheter fran malet.
+// Med samma OpenDota-nivaer for alla var spridningen stor (Elsa klarade niva 1 i 32 %,
+// Jockwe niva 3 i 23 %).
+const CHALLENGE_RATE_METRICS = {
+  hero_damage_pm: { label: 'hjalteskada per minut', base: 'hero_damage', per: 1, bench: 'hero_damage_per_min' },
+  hero_healing_pm: { label: 'healing per minut', base: 'hero_healing', per: 1, bench: 'hero_healing_per_min' },
+  last_hits_p10: { label: 'last hits per 10 min', base: 'last_hits', per: 10, bench: 'last_hits_per_min' },
+  denies_p10: { label: 'denies per 10 min', base: 'denies', per: 10, bench: 'denies_per_min' },
+  kills_p10: { label: 'kills per 10 min', base: 'kills', per: 10, bench: 'kills_per_min' },
+  assists_p10: { label: 'assists per 10 min', base: 'assists', per: 10, bench: 'assists_per_min' },
+  deaths_p10: { label: 'deaths per 10 min', base: 'deaths', per: 10, bench: 'deaths_per_min', lowerBetter: true }
+};
+// GPM/XPM ar redan takt-matt och har benchmarks
+const CHALLENGE_CALIBRATED = Object.assign({
+  gold_per_min: { label: 'GPM', per: 1, bench: 'gold_per_min' },
+  xp_per_min: { label: 'XPM', per: 1, bench: 'xp_per_min' }
+}, CHALLENGE_RATE_METRICS);
+const CHALLENGE_CAL_WINDOW = 40;                 // senaste matcherna (bast i backtest: 30-40)
+const CHALLENGE_CAL_QUANTILES = [0.43, 0.17, 0.025]; // andel av matcherna som ska klara niva 1/2/3
+const CHALLENGE_CAL_FALLBACK = [0.55, 0.82, 0.97];   // percentil mot hjaltens OpenDota-data nar historik saknas
+const _playerHistCache = {}; // accountId -> { at, rows }
+async function playerRecentMatches(accountId) {
+  const c = _playerHistCache[accountId];
+  if (c && Date.now() - c.at < 6 * 60 * 60 * 1000) return c.rows;
+  const F = ['hero_id', 'duration', 'game_mode', 'kills', 'deaths', 'assists', 'gold_per_min', 'xp_per_min', 'last_hits', 'denies', 'hero_damage', 'hero_healing', 'leaver_status'];
+  try {
+    const r = await fetch('https://api.opendota.com/api/players/' + accountId + '/matches?limit=80&' + F.map(f => 'project=' + f).join('&'));
+    const rows = r.ok ? await r.json() : [];
+    _playerHistCache[accountId] = { at: Date.now(), rows: Array.isArray(rows) ? rows : [] };
+  } catch (e) { return (c && c.rows) || []; }
+  return _playerHistCache[accountId].rows;
+}
+async function heroBench(heroId) {
+  if (!_heroBenchCache[heroId]) {
+    try {
+      const r = await fetch('https://api.opendota.com/api/benchmarks?hero_id=' + heroId);
+      if (r.ok) _heroBenchCache[heroId] = (await r.json()).result;
+    } catch (e) {}
+  }
+  return _heroBenchCache[heroId] || null;
+}
+// Percentilrank for ett varde mot hjaltens benchmark-kurva, och omvant (linjar interpolation)
+function benchRank(curve, v) {
+  if (!curve || !curve.length) return null;
+  if (v <= curve[0].value) return curve[0].percentile * (curve[0].value > 0 ? v / curve[0].value : 0);
+  for (let i = 1; i < curve.length; i++) if (v <= curve[i].value) {
+    const a = curve[i - 1], b = curve[i];
+    return a.percentile + (b.percentile - a.percentile) * (v - a.value) / Math.max(b.value - a.value, 1e-9);
+  }
+  return 0.995;
+}
+function benchValueAt(curve, p) {
+  if (p <= curve[0].percentile) return curve[0].value * p / curve[0].percentile;
+  for (let i = 1; i < curve.length; i++) if (p <= curve[i].percentile) {
+    const a = curve[i - 1], b = curve[i];
+    return a.value + (b.value - a.value) * (p - a.percentile) / (b.percentile - a.percentile);
+  }
+  return curve[curve.length - 1].value;
+}
+function quantileOf(arr, p) {
+  const s = arr.slice().sort((a, b) => a - b); const i = (s.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i);
+  return s[lo] + (s[hi] - s[lo]) * (i - lo);
+}
+function rateFromRow(def, row) {
+  if (!def.base) return row[def.bench === 'gold_per_min' ? 'gold_per_min' : 'xp_per_min'] || 0;
+  const min = (row.duration || 0) / 60;
+  return min > 0 ? (row[def.base] || 0) / min * def.per : 0;
+}
+function roundRate(def, v) { return def.per === 10 ? Math.round(v * 10) / 10 : Math.round(v); }
+// Nivaerna for en spelare pa en hjalte i ett takt-matt. null = gick inte (okand hjalte/benchmark).
+async function calibrateChallengeLevels(player, heroName, metric) {
+  const def = CHALLENGE_CALIBRATED[metric];
+  if (!def) return null;
+  const ids = await heroNameToIdMap();
+  const heroId = ids[String(heroName || '').toLowerCase()];
+  if (!heroId) return null;
+  const bench = await heroBench(heroId);
+  const curve = bench && bench[def.bench];
+  if (!curve || !curve.length) return null;
+  const ranks = await playerRanks(player, def);
+  const personal = ranks.length >= 15;
+  const pcts = personal
+    ? CHALLENGE_CAL_QUANTILES.map(q => quantileOf(ranks, def.lowerBetter ? q : 1 - q))
+    : CHALLENGE_CAL_FALLBACK.map(p => def.lowerBetter ? 1 - p : p);
+  const scaled = curve.map(x => ({ percentile: x.percentile, value: x.value * def.per }));
+  let lv = pcts.map(p => roundRate(def, benchValueAt(scaled, Math.min(0.99, Math.max(0.01, p)))));
+  // Strikt monotona nivaer (stigande, eller fallande for lagre-ar-battre)
+  const step = def.per === 10 ? 0.1 : 1;
+  for (let i = 1; i < 3; i++) {
+    if (def.lowerBetter ? lv[i] >= lv[i - 1] : lv[i] <= lv[i - 1]) lv[i] = Math.round((lv[i - 1] + (def.lowerBetter ? -step : step)) * 10) / 10;
+  }
+  if (!def.lowerBetter && lv[0] <= 0) return null; // t.ex. healing pa en hjalte som inte helar
+  if (def.lowerBetter && lv[2] < 0) lv[2] = 0;
+  return { levels: lv, personal, sample: ranks.length };
+}
+// Spelarens egen niva: rank (0-1) mot respektive hjaltes benchmark i de senaste matcherna
+async function playerRanks(player, def) {
+  const ranks = [];
+  for (const acc of (player ? playerAccountIds(player) : [])) {
+    // Turbo (game_mode 23) blaser upp guld/XP — bara vanliga matcher raknas
+    const rows = (await playerRecentMatches(acc)).filter(r => r.leaver_status === 0 && r.duration > 600 && r.game_mode !== 23);
+    for (const r of rows) {
+      if (ranks.length >= CHALLENGE_CAL_WINDOW) break;
+      const b = await heroBench(r.hero_id);
+      const c = b && b[def.bench];
+      const rk = c && c.length ? benchRank(c.map(x => ({ percentile: x.percentile, value: x.value * def.per })), rateFromRow(def, r)) : null;
+      if (rk != null) ranks.push(rk);
+    }
+  }
+  return ranks;
+}
+function composeCalibratedText(flavor, c) {
+  const def = CHALLENGE_CALIBRATED[c.metric];
+  const head = String(flavor || '').replace(/[\s.:!,-]+$/, '').trim();
+  const goal = (def.lowerBetter ? 'hogst ' : 'minst ') + c.levels[0] + ' ' + def.label;
+  return head ? head + ': ' + goal : goal.charAt(0).toUpperCase() + goal.slice(1);
+}
+
 // Mått som finns i OpenDotas GRUNDDATA, dvs direkt efter matchslut (verifierat 2026-12-12 mot
 // oparsad match 9138671160; parsningen tog 11 min). LAN-matcher (matchMode != 'season') far bara
 // dessa — det ar ~5 min mellan matcherna och utfallet ska visas innan nasta borjar.
 const CHALLENGE_BASIC_METRICS = new Set(['kills', 'deaths', 'assists', 'last_hits', 'denies', 'gold_per_min', 'xp_per_min',
   'net_worth', 'gold_spent', 'level', 'hero_damage', 'tower_damage', 'hero_healing', 'kda']);
 function challengeBasicOnly(match) { return !match || match.matchMode !== 'season'; }
+// LAN-menyn: bara takt-matt med servern-kalibrerade nivaer (se CHALLENGE_RATE_METRICS)
 function basicMetricMenu() {
   const out = {};
-  Object.keys(CHALLENGE_METRICS).forEach(k => { if (CHALLENGE_BASIC_METRICS.has(k)) out[k] = CHALLENGE_METRICS[k]; });
+  Object.keys(CHALLENGE_CALIBRATED).forEach(k => { out[k] = CHALLENGE_CALIBRATED[k].label + (CHALLENGE_CALIBRATED[k].lowerBetter ? ' (op <=)' : ''); });
   return out;
+}
+const CHALLENGE_LAN_METRICS = new Set(Object.keys(CHALLENGE_CALIBRATED));
+// LAN: satt nivaerna fran spelarens historik och bygg texten "slagord: minst X matt".
+// Faller tillbaka pa AI:ns nivaer (med samma textformat) om kalibreringen inte gar.
+async function finalizeLanChallenge(c, heroName, players) {
+  const def = CHALLENGE_CALIBRATED[c.metric];
+  if (!def) return c;
+  c.op = def.lowerBetter ? '<=' : '>=';
+  const player = players.find(p => p.name === c.alias);
+  const cal = await calibrateChallengeLevels(player, heroName, c.metric).catch(() => null);
+  if (cal) { c.levels = cal.levels; c.calibrated = cal.personal ? 'personlig (' + cal.sample + ' matcher)' : 'hjaltens OpenDota-data'; }
+  else if (!(c.levels[0] > 0) && !def.lowerBetter) return null; // varken kalibrering eller rimliga AI-nivaer
+  if (c.flavor === undefined) c.flavor = String(c.text || '').replace(/\d[\d.,]*/g, '').replace(/\s+/g, ' ').trim();
+  c.text = composeCalibratedText(c.flavor, c);
+  return c;
 }
 function challengeKey(c) { return c.metric + (c.item ? ':' + c.item : ''); }
 const CHALLENGE_CATEGORIES = {
-  kamp: ['kills', 'hero_kills', 'assists', 'kda', 'teamfight_participation'],
-  farm: ['last_hits', 'denies', 'gold_per_min', 'xp_per_min', 'net_worth', 'gold_spent', 'neutral_kills', 'ancient_kills', 'level', 'lane_efficiency_pct'],
-  skada_objectives: ['hero_damage', 'tower_damage', 'tower_kills', 'roshan_kills', 'courier_kills'],
+  kamp: ['kills', 'hero_kills', 'assists', 'kda', 'teamfight_participation', 'kills_p10', 'assists_p10'],
+  farm: ['last_hits', 'denies', 'gold_per_min', 'xp_per_min', 'net_worth', 'gold_spent', 'neutral_kills', 'ancient_kills', 'level', 'lane_efficiency_pct', 'last_hits_p10', 'denies_p10'],
+  skada_objectives: ['hero_damage', 'tower_damage', 'tower_kills', 'roshan_kills', 'courier_kills', 'hero_damage_pm'],
   vision_stack: ['obs_placed', 'sen_placed', 'purchase_ward_observer', 'purchase_ward_sentry', 'dewards', 'camps_stacked', 'creeps_stacked'],
-  utility: ['stuns', 'hero_healing', 'purchase_tpscroll', 'rune_pickups', 'actions_per_min', 'pings'],
-  overlevnad: ['deaths', 'life_state_dead', 'buyback_count'],
+  utility: ['stuns', 'hero_healing', 'purchase_tpscroll', 'rune_pickups', 'actions_per_min', 'pings', 'hero_healing_pm'],
+  overlevnad: ['deaths', 'life_state_dead', 'buyback_count', 'deaths_p10'],
   tidig_tempo: ['lh_t', 'gold_t', 'xp_t', 'dn_t'],
   item_timing: ['item_timing']
 };
@@ -1719,7 +1859,7 @@ function validChallengeShape(c) {
   if (!Array.isArray(c.levels) || c.levels.length !== 3 || !c.levels.every(n => typeof n === 'number')) return false;
   if (c.metric === 'item_timing') return typeof c.item === 'string' && !!CHALLENGE_ITEMS[c.item] && c.op === '<=';
   if (CHALLENGE_TIMELINE_METRICS[c.metric]) return typeof c.at === 'number' && c.at >= 2 && c.at <= 45;
-  return !!CHALLENGE_METRICS[c.metric] || !!CHALLENGE_FLOAT_METRICS[c.metric];
+  return !!CHALLENGE_METRICS[c.metric] || !!CHALLENGE_FLOAT_METRICS[c.metric] || !!CHALLENGE_RATE_METRICS[c.metric];
 }
 
 // Utmaningstexten maste stamma med det som faktiskt mats (hant 2026-12-12: "minst 160 skada
@@ -1766,18 +1906,20 @@ function challengeFallbackText(c) {
 // Bygg det lagrade utmaningsobjektet (behall bara typrelevanta extrafalt). value = niva 1 (bakatkompat).
 function buildChallengeRecord(c) {
   let text = c.text;
-  if (!challengeTextConsistent(c)) {
+  if (c.flavor === undefined && !challengeTextConsistent(c)) { // kalibrerade LAN-utmaningar har servern-byggd text
     text = challengeFallbackText(c);
     console.log('[Utmaning] Text stammde inte med matningen for ' + c.alias + ': "' + c.text + '" -> "' + text + '"');
   }
   const rec = { alias: c.alias, text: text, metric: c.metric, op: c.op, levels: c.levels, value: c.levels[0] };
   if (c.metric === 'item_timing') rec.item = c.item;
   if (CHALLENGE_TIMELINE_METRICS[c.metric]) rec.at = c.at;
+  if (c.flavor !== undefined) { rec.flavor = c.flavor; rec.calibrated = c.calibrated || null; }
   return rec;
 }
 
 // Det jamforbara faktiska vardet ur en OpenDota-spelarrad (per utmaningstyp)
 function challengeActual(ch, odRow) {
+  if (CHALLENGE_RATE_METRICS[ch.metric]) return rateFromRow(CHALLENGE_RATE_METRICS[ch.metric], odRow); // takt: per min / per 10 min
   if (ch.metric === 'item_timing') {
     const t = (odRow.first_purchase_time || {})[ch.item];
     return (typeof t === 'number') ? t / 60 : Infinity; // minuter till forsta kop; Infinity = kopte aldrig
@@ -1804,7 +1946,7 @@ function challengeTargetLabel(ch) {
 
 function evalChallenge(ch, odRow) {
   const raw = challengeActual(ch, odRow);
-  const decimal = !!CHALLENGE_FLOAT_METRICS[ch.metric] || ch.metric === 'item_timing';
+  const decimal = !!CHALLENGE_FLOAT_METRICS[ch.metric] || ch.metric === 'item_timing' || (CHALLENGE_RATE_METRICS[ch.metric] && CHALLENGE_RATE_METRICS[ch.metric].per === 10);
   const actual = decimal ? (isFinite(raw) ? Math.round(raw * 10) / 10 : raw) : Math.round(raw);
   const levels = challengeLevels(ch);
   // Hogsta niva vars troskel klaras (nivaerna ar monotona latt->svar)
@@ -1856,7 +1998,7 @@ async function generateChallengesForMatch(matchId) {
   const forbidden = {};
   aliases.forEach(a => { forbidden[a] = history[a].slice(0, 3).map(h => h.key); });
   const basicOnly = challengeBasicOnly(match);
-  const catOk = c => !basicOnly || CHALLENGE_CATEGORIES[c].some(m => CHALLENGE_BASIC_METRICS.has(m));
+  const catOk = c => !basicOnly || CHALLENGE_CATEGORIES[c].some(m => CHALLENGE_LAN_METRICS.has(m));
   const historyTxt = aliases.map(a => {
     const h = history[a];
     const usedCats = h.slice(0, 4).map(x => x.cat);
@@ -1879,10 +2021,10 @@ async function generateChallengesForMatch(matchId) {
     + '\n\nKALIBRERING (viktigt): trosklarna maste vara realistiska for DENNA SPECIFIKA matchplan, inte en generisk 40-45-minutersmatch. Om STRATEGI nedan har ett vinstvillkor som sager matchen ska vara avgjord tidigt (t.ex. fore minut 25-30), sank alla kumulativa mal (last hits, assists, kills, wards, skada) i motsvarande grad — anta ALDRIG en lang match om planen sager annat. Matcha ocksa farm-/CS-/skademal mot hjaltens FAKTISKA roll i strategin: en utility- eller nuke-hjalte (t.ex. en gank-/roam-mid) ska inte fa samma CS-krav som en ren farm-carry.'
     + '\n\nAVSLOJA ALDRIG lagets hemliga strategi, arketyp eller spelstil i utmaningstexten — texten visas for spelaren FORE matchen. Handla bara om spelarens egen prestation (t.ex. "Farma hart och sakert" ar okej, "Kor deathball-planen" ar INTE okej).'
     + (basicOnly
-      ? '\n\nLAN-REGEL: resultatet visas direkt efter matchen, sa BARA dessa tva typer och BARA menyerna nedan (inga wards, stuns, item-tider eller minut-mal). VARIERA mellan spelarna:'
+      ? '\n\nLAN-REGEL: BARA metrics ur menyn nedan (takt per minut / per 10 min — rattvist oavsett matchlangd). NIVAERNA RAKNAR SERVERN UT fran spelarens egen historik: satt "levels" till [0,0,0]. "text" = BARA ett kort, kul slagord UTAN siffror (max 6 ord, t.ex. med hjaltens kansla) — servern lagger till malet. hero_healing_pm bara for hjaltar som faktiskt helar. VARIERA mellan spelarna:'
       : '\n\nDu kan valja EN av FYRA utmaningstyper per spelare — VARIERA typerna mellan spelarna, gor det inte enformigt:')
     + '\n1) VANLIG metric — {"metric":"nyckel","op":">="/"<=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(basicOnly ? basicMetricMenu() : CHALLENGE_METRICS)
-    + '\n2) DECIMAL-metric (samma form, decimaltal tillatna): ' + JSON.stringify(CHALLENGE_FLOAT_METRICS)
+    + (basicOnly ? '' : '\n2) DECIMAL-metric (samma form, decimaltal tillatna): ' + JSON.stringify(CHALLENGE_FLOAT_METRICS))
     + (basicOnly ? '' : '\n3) TIMELINE vid en viss minut — lagg till "at" (minut): {"metric":"<timeline-nyckel>","at":<minut>,"op":">=","levels":[n1,n2,n3]}. Valj den minut som passar hjaltens och rollens tempo (allt fran tidig lane till mid game), inte en standardminut. Menyer: ' + JSON.stringify(CHALLENGE_TIMELINE_METRICS)
     + '\n4) ITEM-TIMING — kop ett hjaltviktigt item fore en viss minut: {"metric":"item_timing","item":"nyckel","op":"<=","levels":[m1,m2,m3]} (levels ar MINUTER, MASTE falla eftersom tidigare=svarare). Valj ett item som verkligen ar ett powerspike for just den hjalten. Item-meny: ' + JSON.stringify(CHALLENGE_ITEMS))
     + '\n\nop-regler: ">=" (minst) for det mesta, "<=" for deaths/buybacks/life_state_dead/pings-lugn OCH alltid for item_timing.'
@@ -1906,7 +2048,7 @@ async function generateChallengesForMatch(matchId) {
   if (!valid.length) throw new Error('Inga giltiga utmaningar i AI-svaret');
 
   // Upprepning trots forbudet -> ETT kort omforsok for just de spelarna; misslyckas det behalls originalet
-  const breaksRule = c => forbidden[c.alias].includes(challengeKey(c)) || (basicOnly && !CHALLENGE_BASIC_METRICS.has(c.metric));
+  const breaksRule = c => forbidden[c.alias].includes(challengeKey(c)) || (basicOnly && !CHALLENGE_LAN_METRICS.has(c.metric));
   const repeats = valid.filter(breaksRule);
   if (repeats.length) {
     console.log('[Utmaning] Upprepning/utanfor LAN-menyn, gor om: ' + repeats.map(c => c.alias + ' ' + challengeKey(c)).join(', '));
@@ -1921,6 +2063,13 @@ async function generateChallengesForMatch(matchId) {
         valid = valid.map(v => v.alias === c.alias ? c : v);
       });
     } catch (e) { console.log('[Utmaning] Omforsok misslyckades: ' + e.message); }
+  }
+
+  // LAN: servern satter nivaerna fran spelarens egen historik och bygger texten
+  if (basicOnly) {
+    const players = await readPlayers();
+    valid = (await Promise.all(valid.map(c => finalizeLanChallenge(c, draft[c.alias], players).catch(() => null)))).filter(Boolean);
+    if (!valid.length) throw new Error('Inga utmaningar kunde kalibreras');
   }
 
   // Las om binen — annan skrivning kan ha hunnit fore under AI-anropet
@@ -1967,9 +2116,9 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
       + 'niva 1 = redan ganska svar (aldrig gratis), niva 2 = svar, niva 3 = nastan omojlig (en exceptionell insats som sallan hander).\n\n'
       + 'KALIBRERING (viktigt): trosklarna maste vara realistiska for DENNA SPECIFIKA matchplan, inte en generisk 40-45-minutersmatch. Om STRATEGI nedan har ett vinstvillkor som sager matchen ska vara avgjord tidigt, sank alla kumulativa mal i motsvarande grad. Matcha farm-/CS-/skademal mot hjaltens FAKTISKA roll — en utility-/nuke-hjalte ska inte fa samma CS-krav som en ren farm-carry.\n\n'
       + 'AVSLOJA ALDRIG lagets hemliga strategi, arketyp eller spelstil i utmaningstexten — texten visas for spelaren FORE matchen.\n\n'
-      + (basicOnly ? 'LAN-REGEL: resultatet visas direkt efter matchen — BARA dessa tva typer och menyer (inga wards, stuns, item-tider eller minut-mal). En nuvarande utmaning utanfor menyn ska ALDRIG behallas:' : 'Valj EN av FYRA typer som passar den nya hjalten:')
+      + (basicOnly ? 'LAN-REGEL: BARA metrics ur menyn nedan (takt, rattvist oavsett matchlangd). NIVAERNA RAKNAR SERVERN UT (satt levels [0,0,0]); "text" = kort slagord UTAN siffror, max 6 ord. Behall ({"keep":true}) bara om nuvarande metric finns i menyn och passar den nya hjalten — servern raknar om nivaerna for den nya hjalten. ' : 'Valj EN av FYRA typer som passar den nya hjalten:')
       + '\n1) VANLIG metric — {"metric":"nyckel","op":">="/"<=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(basicOnly ? basicMetricMenu() : CHALLENGE_METRICS)
-      + '\n2) DECIMAL-metric: ' + JSON.stringify(CHALLENGE_FLOAT_METRICS)
+      + (basicOnly ? '' : '\n2) DECIMAL-metric: ' + JSON.stringify(CHALLENGE_FLOAT_METRICS))
       + (basicOnly ? '' : '\n3) TIMELINE vid minut "at": {"metric":"<timeline-nyckel>","at":<minut>,"op":">=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(CHALLENGE_TIMELINE_METRICS)
       + '\n4) ITEM-TIMING (kop fore minut): {"metric":"item_timing","item":"nyckel","op":"<=","levels":[m1,m2,m3]} (minuter, fallande) — powerspike-item for hjalten. Item-meny: ' + JSON.stringify(CHALLENGE_ITEMS))
       + '\nop-regler: "<=" for deaths/buybacks/life_state_dead OCH alltid for item_timing, annars ">=".'
@@ -1985,9 +2134,28 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
     const jsonEnd = text.lastIndexOf('}');
     if (jsonStart === -1 || jsonEnd === -1) return;
     const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
-    if (parsed.keep === true) { console.log('[GSI] Utmaning behalls for', alias, '(' + newHero + ', ' + (reason || 'ban') + '):', oldCh.text); return; }
+    let lanPlayers = null;
+    if (parsed.keep === true) {
+      // Samma matt, men nivaerna galler den gamla hjalten — rakna om for den nya (LAN)
+      if (!(basicOnly && CHALLENGE_CALIBRATED[oldCh.metric])) { console.log('[GSI] Utmaning behalls for', alias, '(' + newHero + ', ' + (reason || 'ban') + '):', oldCh.text); return; }
+      lanPlayers = await readPlayers();
+      const kept = await finalizeLanChallenge(Object.assign({}, oldCh, { flavor: oldCh.flavor !== undefined ? oldCh.flavor : '' }), newHero, lanPlayers);
+      if (!kept || JSON.stringify(kept.levels) === JSON.stringify(oldCh.levels)) { console.log('[GSI] Utmaning behalls oforandrad for', alias); return; }
+      Object.keys(parsed).forEach(k => delete parsed[k]);
+      Object.assign(parsed, kept);
+      delete parsed.alias;
+      console.log('[GSI] Utmaning behalls for', alias, 'med nya nivaer for', newHero, JSON.stringify(kept.levels));
+    }
+    if (basicOnly && CHALLENGE_CALIBRATED[parsed.metric] && parsed.flavor === undefined) {
+      parsed.op = CHALLENGE_CALIBRATED[parsed.metric].lowerBetter ? '<=' : '>=';
+      if (!Array.isArray(parsed.levels)) parsed.levels = [0, 0, 0];
+      lanPlayers = lanPlayers || await readPlayers();
+      const fin = await finalizeLanChallenge(Object.assign({ alias: alias }, parsed), newHero, lanPlayers);
+      if (!fin) { console.log('[GSI] Kunde inte kalibrera ny utmaning for', alias, '— behaller den gamla'); return; }
+      delete fin.alias; Object.assign(parsed, fin);
+    }
     if (!validChallengeShape(parsed)) return;
-    if (basicOnly && !CHALLENGE_BASIC_METRICS.has(parsed.metric)) { console.log('[GSI] Omgenererad utmaning utanfor LAN-menyn for', alias, '(' + parsed.metric + ') — behaller den gamla'); return; }
+    if (basicOnly && !CHALLENGE_LAN_METRICS.has(parsed.metric)) { console.log('[GSI] Omgenererad utmaning utanfor LAN-menyn for', alias, '(' + parsed.metric + ') — behaller den gamla'); return; }
 
     // Las om binen — annan skrivning kan ha hunnit fore under AI-anropet
     const fresh = await readMatches();
@@ -2674,6 +2842,66 @@ function playerItemPlan(itemsText, alias) {
   if (pm) out.prio = pm[1].trim().split(/(?<=[.!?])\s+/)[0].slice(0, 160);
   return out;
 }
+// ── ITEMTIDER RAKNAS AV SERVERN, inte AI:n ───────────────────────────────────────────
+// AI:ns "senast minut" var proffstempo (testmatch 2026-12-12: Pipe 16 -> kopt 21, BKB 24 -> 39).
+// Nu: minut = (summa av planens items hittills + ITEM_OVERHEAD) / (forvantad GPM x ITEM_EARLY_FACTOR).
+// Forvantad GPM = spelarens egen median-niva (40 senaste matcherna) pa hjaltens GPM-kurva.
+// Kalibrerat mot samma match (gold_t): ~2500-3700 guld gick till boots/sma items fore planens
+// forsta item, och tjanat guld vid minut t var ~0.88 x slut-GPM x t.
+const ITEM_OVERHEAD = 2500;
+const ITEM_EARLY_FACTOR = 0.88;
+let _itemConstCache = null;
+async function itemConstants() {
+  if (_itemConstCache) return _itemConstCache;
+  const r = await fetch('https://api.opendota.com/api/constants/items');
+  if (!r.ok) throw new Error('items ' + r.status);
+  const raw = await r.json();
+  const byName = {};
+  Object.keys(raw).forEach(k => { if (raw[k] && raw[k].dname) byName[raw[k].dname.toLowerCase()] = { key: k, cost: raw[k].cost || 0, components: raw[k].components || [] }; });
+  _itemConstCache = { byName, raw };
+  return _itemConstCache;
+}
+async function expectedGpm(player, heroName) {
+  const ids = await heroNameToIdMap();
+  const bench = await heroBench(ids[String(heroName || '').toLowerCase()]);
+  const curve = bench && bench.gold_per_min;
+  if (!curve || !curve.length) return null;
+  const ranks = await playerRanks(player, CHALLENGE_CALIBRATED.gold_per_min);
+  return benchValueAt(curve, ranks.length >= 15 ? Math.min(0.95, Math.max(0.05, quantileOf(ranks, 0.5))) : 0.5);
+}
+// Skriver om "(senast minut X)" i varje spelares sektion med beraknade minuter.
+// Faller tillbaka pa AI:ns minut for rader som inte kan raknas (okant item/hjalte).
+async function retimeItemTips(itemsText, draft, players) {
+  if (!itemsText) return itemsText;
+  const consts = await itemConstants();
+  const parts = itemsText.split(/^(?=##\s+)/m);
+  const out = [];
+  for (const part of parts) {
+    const head = part.match(/^##\s+(.+)$/m);
+    const alias = head && Object.keys(draft || {}).find(a => a.toLowerCase() === head[1].trim().toLowerCase());
+    const gpm = alias ? await expectedGpm(players.find(p => p.name === alias), draft[alias]).catch(() => null) : null;
+    if (!gpm) { out.push(part); continue; }
+    let cum = 0, last = 0;
+    const seen = [];
+    const fixed = part.replace(/\*\*([^*]+)\*\*([^\n]*?)\(senast minut (\d+)\)/g, (all, name, mid, aiMin) => {
+      // "Ring of Basilius / Vladimir's Offering" -> forsta alternativet som finns
+      const it = name.split(/\s*\/\s*|\s+eller\s+|\s+or\s+/i).map(n => consts.byName[n.trim().toLowerCase()]).find(Boolean);
+      let minute;
+      if (it && it.cost) {
+        // Uppgradering av ett tidigare item i planen (t.ex. Vanguard -> Crimson): dra av det redan kopta
+        const owned = seen.filter(s => it.components.includes(s.key)).reduce((a, s) => a + s.cost, 0);
+        cum += Math.max(it.cost - owned, 0);
+        seen.push(it);
+        minute = Math.round((cum + ITEM_OVERHEAD) / (gpm * ITEM_EARLY_FACTOR));
+      } else minute = parseInt(aiMin, 10);
+      minute = Math.max(minute, last + 1);
+      last = minute;
+      return '**' + name + '**' + mid + '(senast minut ' + minute + ')';
+    });
+    out.push(fixed);
+  }
+  return out.join('');
+}
 function parsePlayerItemTimings(itemsText, alias) {
   if (!itemsText) return [];
   const sections = itemsText.split(/^##\s+/m).slice(1);
@@ -2753,6 +2981,8 @@ async function generateItemTipsForMatch(matchId, enemyHeroes, partial = false) {
 
     match.enemies = enemyHeroes;
     match.items = await callClaude(prompt, 2000);
+    try { match.items = await retimeItemTips(match.items, match.currentDraft || match.draft || {}, await readPlayers()); }
+    catch (e) { console.error('[GSI] Kunde inte rakna om itemtider (behaller AI:ns):', e.message); }
     await writeMatches(matches);
     // Hela planen till varje spelare direkt — paminnelserna under matchen ar bara komplement
     try {

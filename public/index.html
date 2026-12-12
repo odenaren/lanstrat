@@ -1130,6 +1130,8 @@ function closeModal(){ document.getElementById('modal-overlay').classList.remove
 
 // ===================== PERSONLIGA UTMANINGAR (nivaer + typer) =====================
 var CHALLENGE_METRIC_LABELS = {
+  hero_damage_pm:'hjälteskada per minut', hero_healing_pm:'healing per minut', last_hits_p10:'last hits per 10 min', denies_p10:'denies per 10 min',
+  kills_p10:'kills per 10 min', assists_p10:'assists per 10 min', deaths_p10:'deaths per 10 min',
   kills:'kills', hero_kills:'hjältekills', deaths:'dödsfall', assists:'assists',
   last_hits:'last hits', denies:'denies', gold_per_min:'GPM', xp_per_min:'XPM',
   net_worth:'nätvärde', gold_spent:'spenderat guld', neutral_kills:'djungelkills', ancient_kills:'ancient-kills', level:'nivå',
@@ -1159,7 +1161,9 @@ var CHALLENGE_ITEM_NAMES = {
 var CHALLENGE_TIMELINE_SET = { lh_t:1, gold_t:1, xp_t:1, dn_t:1 };
 var CHALLENGE_FLOAT_SET = { kda:1 };
 // Metrics som finns aven i en OPARSAD OpenDota-match. Allt annat (wards, stuns, timeline, item-timing m.m.) kraver parsning.
-var CHALLENGE_UNPARSED_OK = { kills:1, deaths:1, assists:1, last_hits:1, denies:1, gold_per_min:1, xp_per_min:1, net_worth:1, gold_spent:1, level:1, hero_damage:1, tower_damage:1, hero_healing:1, kda:1 };
+// Takt-matt (LAN): faltet base delat med matchminuter x per — samma som CHALLENGE_RATE_METRICS i server.js
+var CHALLENGE_RATE_DEFS = { hero_damage_pm:['hero_damage',1], hero_healing_pm:['hero_healing',1], last_hits_p10:['last_hits',10], denies_p10:['denies',10], kills_p10:['kills',10], assists_p10:['assists',10], deaths_p10:['deaths',10] };
+var CHALLENGE_UNPARSED_OK = { hero_damage_pm:1, hero_healing_pm:1, last_hits_p10:1, denies_p10:1, kills_p10:1, assists_p10:1, deaths_p10:1, kills:1, deaths:1, assists:1, last_hits:1, denies:1, gold_per_min:1, xp_per_min:1, net_worth:1, gold_spent:1, level:1, hero_damage:1, tower_damage:1, hero_healing:1, kda:1 };
 function challengeNeedsParse(ch){ return !CHALLENGE_UNPARSED_OK[ch.metric]; }
 function challengeMetricLabel(m){ return CHALLENGE_METRIC_LABELS[m] || m; }
 function challengeItemName(k){ return CHALLENGE_ITEM_NAMES[k] || k; }
@@ -1186,13 +1190,14 @@ function challengeLevelLine(ch){
 }
 // Faktiskt varde ur OpenDota-raden (speglar challengeActual i server.js)
 function challengeActualClient(ch, od){
+  if(CHALLENGE_RATE_DEFS[ch.metric]){ var rd=CHALLENGE_RATE_DEFS[ch.metric], mins=(od.duration||0)/60; return mins>0 ? (od[rd[0]]||0)/mins*rd[1] : 0; }
   if(ch.metric==='item_timing'){ var t=(od.first_purchase_time||{})[ch.item]; return (typeof t==='number')? t/60 : Infinity; }
   if(CHALLENGE_TIMELINE_SET[ch.metric]){ var a=od[ch.metric]; if(!(a&&a.length)) return 0; return a[Math.max(0,Math.min(ch.at||0,a.length-1))]||0; }
   if(ch.metric==='dewards') return (od.observer_kills||0)+(od.sentry_kills||0);
   if(ch.metric==='teamfight_participation') return (od.teamfight_participation||0)*100;
   return od[ch.metric]||0;
 }
-function challengeRoundActual(ch, raw){ var decimal = CHALLENGE_FLOAT_SET[ch.metric] || ch.metric==='item_timing'; return decimal ? (isFinite(raw)? Math.round(raw*10)/10 : raw) : Math.round(raw); }
+function challengeRoundActual(ch, raw){ var decimal = CHALLENGE_FLOAT_SET[ch.metric] || ch.metric==='item_timing' || (CHALLENGE_RATE_DEFS[ch.metric] && CHALLENGE_RATE_DEFS[ch.metric][1]===10); return decimal ? (isFinite(raw)? Math.round(raw*10)/10 : raw) : Math.round(raw); }
 // Faktiskt utfall som text
 function challengeActualText(ch, actual){
   if(ch.metric==='item_timing') return isFinite(actual)? (actual+' min') : 'köpte aldrig';
