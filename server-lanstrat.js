@@ -1062,8 +1062,11 @@ const OVERLAY_DISPLAY_MS = 11000;
 // Notiser aldre an sa har ar utspelade och serveras aldrig — se serveOverlay.
 const OVERLAY_STALE_MS = 3 * 60 * 1000;
 
-function pushOverlay(alias, kind, title, body) {
+// showMs (valfri): langre visning for notiser med mycket text (t.ex. hela itemplanen).
+// Aldre overlay-klienter ignorerar faltet och visar sina vanliga 12 s.
+function pushOverlay(alias, kind, title, body, showMs) {
   const msg = { id: Date.now().toString() + '-' + Math.random().toString(36).slice(2, 6), kind: kind, title: title, body: body, ts: Date.now(), delivered: false };
+  if (showMs) msg.showMs = showMs;
   const s = overlayStates[alias] || (overlayStates[alias] = { current: null, servedAt: 0, queue: [] });
   if (OVERLAY_ACTION_KINDS.has(kind)) diag.captureRequest(alias, kind);
   if (OVERLAY_ACTION_KINDS.has(kind)) {
@@ -1093,7 +1096,7 @@ function serveOverlay(alias) {
   if (s.current && now - s.current.ts > OVERLAY_STALE_MS) s.current = null;
   while (s.queue.length && now - s.queue[0].ts > OVERLAY_STALE_MS) s.queue.shift();
   const c = s.current;
-  const finished = !c || (OVERLAY_ACTION_KINDS.has(c.kind) ? c.delivered : (now - s.servedAt >= OVERLAY_DISPLAY_MS));
+  const finished = !c || (OVERLAY_ACTION_KINDS.has(c.kind) ? c.delivered : (now - s.servedAt >= (c.showMs ? c.showMs - 1000 : OVERLAY_DISPLAY_MS)));
   if (finished && s.queue.length) {
     s.current = s.queue.shift();
     s.servedAt = now;
@@ -1280,8 +1283,7 @@ app.post('/api/overlay-capture', async (req, res) => {
     // generateItemTipsForMatch av nagon anledning inte genererade (redan gjort,
     // ingen matchad match, saknad strategitext) trots att fienderna las av korrekt.
     if (generated) {
-      const note = partial ? ' (' + heroesToUse.length + '/5 avlasta — tipsen raknar bara med dessa)' : '';
-      if (tipsEnabled(p, 'itemTipsEnabled')) pushOverlay(p.name, 'itemtips', 'Itemtips klara', 'Fiender: ' + heroesToUse.join(', ') + note + '. Paminnelser kommer live under matchen.');
+      // Itemplanen ("Din itemplan") pushas till varje spelare i generateItemTipsForMatch
     } else {
       if (tipsEnabled(p, 'itemTipsEnabled')) pushOverlay(p.name, 'itemtips', 'Fiender identifierade', 'Fiender: ' + heroesToUse.join(', ') + '. Kunde inte generera itemtips automatiskt just nu — kolla matchen i Playbook.');
     }
@@ -2512,6 +2514,19 @@ app.post('/api/items', async (req, res) => {
 
 // Hittar spelarens egen sektion i itemtips-texten (rubrik "## Alias") och plockar ut
 // varje "**Item** - ... (senast minut X)"-rad darunder.
+// Hela itemplanen for en spelare: itemnamnen i ordning + "Prioritet:"-raden.
+function playerItemPlan(itemsText, alias) {
+  const out = { items: [], prio: '' };
+  if (!itemsText) return out;
+  const section = itemsText.split(/^##\s+/m).slice(1).find(s => s.split('\n')[0].trim().toLowerCase() === alias.toLowerCase());
+  if (!section) return out;
+  const re = /^\s*\*\*([^*]+)\*\*/gm;
+  let m;
+  while ((m = re.exec(section))) out.items.push(m[1].trim());
+  const pm = section.match(/^\s*Prioritet:\s*(.+)$/mi);
+  if (pm) out.prio = pm[1].trim().split(/(?<=[.!?])\s+/)[0].slice(0, 160);
+  return out;
+}
 function parsePlayerItemTimings(itemsText, alias) {
   if (!itemsText) return [];
   const sections = itemsText.split(/^##\s+/m).slice(1);
@@ -2587,11 +2602,22 @@ async function generateItemTipsForMatch(matchId, enemyHeroes, partial = false) {
       + (partial ? 'OBS: Bara ' + enemyHeroes.length + ' av 5 fiendehjaltar kunde lasas av. Resten ar OKANDA. Dra ALDRIG slutsatser om vad fiendelaget SAKNAR (skriv aldrig t.ex. "de har ingen silence" eller "ingen magisk burst") — ge bara tips som haller aven om de okanda hjaltarna visar sig vara vad som helst.\n' : '')
       + '\n'
       + 'Ge konkreta itemtips per spelare i vart lag. Fokusera pa 3-5 nyckelitems per spelare som ar extra viktiga MOT just dessa motstandare.\n\n'
-      + 'FORMAT: For varje spelare, skriv en rubrik pa egen rad exakt som "## [SPELARNAMN]" (spelarens alias rakt av, inget annat pa den raden), sedan hjaltens namn pa egen rad, sedan varje item pa egen rad som "**Itemnamn** - kort motivering (senast minut X)" dar X ar en ungefarlig match-minut senast nar itemet bor vara kopt. Avsluta varje spelare med en "Prioritet:"-rad. Ingen markdown-tabell, inga | tecken. Anvand svenska. Var specifik.';
+      + 'FORMAT: For varje spelare, skriv en rubrik pa egen rad exakt som "## [SPELARNAMN]" (spelarens alias rakt av, inget annat pa den raden), sedan hjaltens namn pa egen rad, sedan varje item pa egen rad som "**Itemnamn** - kort motivering (senast minut X)" dar X ar en REALISTISK match-minut for en vanlig pub-match pa var niva (inte proffstempo) — tank pa att supports och offlaners far mindre farm an en carry. Minuten visas inte for spelaren, den styr bara nar en paminnelse kommer. Avsluta varje spelare med en "Prioritet:"-rad. Ingen markdown-tabell, inga | tecken. Anvand svenska. Var specifik.';
 
     match.enemies = enemyHeroes;
     match.items = await callClaude(prompt, 2000);
     await writeMatches(matches);
+    // Hela planen till varje spelare direkt — paminnelserna under matchen ar bara komplement
+    try {
+      const planPlayers = await readPlayers();
+      Object.keys(match.currentDraft || match.draft || {}).forEach(alias => {
+        const plan = playerItemPlan(match.items, alias);
+        if (!plan.items.length || !tipsEnabled(planPlayers.find(x => x.name === alias), 'itemTipsEnabled')) return;
+        pushOverlay(alias, 'itemtips', 'Din itemplan',
+          'Mot ' + enemyHeroes.join(', ') + (partial ? ' (alla fiender kunde inte lasas av)' : '') + ':\n'
+          + plan.items.join(' → ') + (plan.prio ? '\n' + plan.prio : ''), 30000);
+      });
+    } catch (e) { console.error('[GSI] Itemplan-notis fel:', e.message); }
     // Nollstall reminder-cachen sa itemtips genererade MITT I en match plockas
     // upp av paminnelselogiken (annars ligger en tom parsning kvar for aliaset)
     gsiItemCache = { matchId: null, timingsByAlias: {} };
@@ -2974,7 +3000,7 @@ app.post('/api/gsi', async (req, res) => {
             const clockSeconds = (body.map && body.map.clock_time) || 0;
             const due = dueReminders(timings, owned, clockSeconds, nameMap, gsiRemindedItems, gsiItemCache.matchId, alias);
             due.forEach(t => {
-              if (tipsEnabled(prefPlayer, 'itemTipsEnabled')) pushOverlay(alias, 'item-reminder', 'Itemtips', 'Dags att kopa ' + t.item + ' (senast minut ' + t.minute + ')');
+              if (tipsEnabled(prefPlayer, 'itemTipsEnabled')) pushOverlay(alias, 'item-reminder', 'Itemtips', 'Nasta item i planen: ' + t.item);
               console.log('[GSI] Itemparminnelse:', alias, '->', t.item);
             });
           }

@@ -31,7 +31,7 @@
     return { 'Authorization': 'Basic ' + btoa('dhs:' + CONFIG.password) };
   }
 
-  function show(kind, body) {
+  function show(kind, body, ms) {
     olog('VISAR notis [' + (kind || '') + '] ' + String(body || '').replace(/\n/g, ' / '));
     document.getElementById('kind').textContent = kind || '';
     document.getElementById('body').textContent = body || '';
@@ -39,7 +39,7 @@
     clearTimeout(hideTimer);
     hideTimer = setTimeout(function() {
       document.getElementById('box').classList.remove('show');
-    }, CONFIG.showMs);
+    }, ms || CONFIG.showMs);
   }
 
   var ACCOUNT_ID = new URLSearchParams(location.search).get('accountId');
@@ -102,7 +102,7 @@
           lastId = data.id;
           if (data.kind === 'capture-request') { handleCaptureRequest(); return; }
           if (data.kind === 'capture-ban-request') { handleBanCaptureRequest(); return; }
-          show(data.kind, (data.title ? data.title + '\n' : '') + (data.body || ''));
+          show(data.kind, (data.title ? data.title + '\n' : '') + (data.body || ''), data.showMs);
         }
       })
       .catch(function(e){ var msg = String(e && e.message || e); if (msg !== lastPollErr) { olog('Poll mot servern FEL: ' + msg); lastPollErr = msg; } });

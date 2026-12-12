@@ -115,7 +115,7 @@ if (!gotLock) {
   function createWindow() {
     win = new BrowserWindow({
       width: 360,
-      height: 140,
+      height: 300, // plats for langre notiser (hela itemplanen); fonstret ar genomskinligt och klickbart igenom
       x: 20,
       y: 20,
       frame: false,
