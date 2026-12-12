@@ -1758,14 +1758,29 @@ async function generateChallengesForMatch(matchId) {
 // hjaltens formaga ("25 sek stun med Berserker's Call") bli omojlig eller
 // missvisande om spelaren aldrig fick spela den hjalten. Pushas till just
 // den spelarens overlay, samma monster som draft-ban-notisen.
-async function regenerateChallengeForAlias(matchId, alias, newHero) {
+// reason: 'ban' (planerad hjalte bannad/tagen, ersattare vald av servern), 'reserv' (spelaren
+// tog sin planerade reserv) eller 'eget' (spelaren valde nagot utanfor planen). I alla fall
+// galler: sa fa utmaningar som mojligt ska andras — AI:n far svara {"keep":true} om den
+// nuvarande utmaningen fortfarande passar den nya hjalten.
+async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
   try {
     const matches = await readMatches();
     const match = matches.find(m => m.id === matchId);
     if (!match || !Array.isArray(match.challenges) || !match.challenges.some(c => c.alias === alias)) return;
+    const oldCh = match.challenges.find(c => c.alias === alias);
+    const oldChTxt = JSON.stringify({ text: oldCh.text, metric: oldCh.metric, op: oldCh.op, levels: oldCh.levels, at: oldCh.at, item: oldCh.item });
 
-    const prompt = 'Du ar utmaningsgeneratorn for en Dota 2-LAN-kvall. En spelares hjalte har just bytts ut mitt i draften (bannlyst/taget). '
-      + 'Skapa EN ny personlig utmaning for just den har spelaren, anpassad efter deras NYA hjalte och roll i strategin. '
+    const why = reason === 'reserv'
+      ? 'Spelaren tog sin PLANERADE RESERVHJALTE, vald for att fylla samma roll i planen. '
+      : reason === 'eget'
+        ? 'Spelaren valde SJALV en hjalte utanfor planen (varken forstaval eller reserv). Rollen kan ha andrats: bedom rollen utifran vad hjalten faktiskt brukar spela, inte enbart rollen strategin gav. '
+        : 'Spelarens planerade hjalte bannades/togs och ersattes. ';
+    const prompt = 'Du ar utmaningsgeneratorn for en Dota 2-LAN-kvall. En spelares hjalte har just bytts mitt i draften. ' + why + '\n\n'
+      + 'HUVUDREGEL: sa FA utmaningar som mojligt ska andras — spelaren har redan sett sin utmaning. '
+      + 'NUVARANDE UTMANING: ' + oldChTxt + '\n'
+      + 'Om den fortfarande ar rimlig, matbar och realistiskt kalibrerad for den NYA hjalten och dess roll (samma metric, item och nivaer fungerar), svara ENDAST {"keep":true}. '
+      + 'Skapa en ny ENDAST om den tydligt inte passar (t.ex. ward-mal for en hjalte som nu farmar som carry, item-timing pa ett item hjalten aldrig kopar, CS-krav pa en ren support).\n\n'
+      + 'Om du skapar en ny: EN personlig utmaning for just den har spelaren, anpassad efter NYA hjalten och rollen. '
       + 'Matbar via OpenDota-statistik, realistisk for rollen.\n\n'
       + 'Utmaningen har TRE nivaer — en brant, ICKE-LINJAR svarighetstrappa (hoppen mellan nivaerna ska OKA): '
       + 'niva 1 = redan ganska svar (aldrig gratis), niva 2 = svar, niva 3 = nastan omojlig (en exceptionell insats som sallan hander, t.ex. 0 deaths).\n\n'
@@ -1780,7 +1795,7 @@ async function regenerateChallengeForAlias(matchId, alias, newHero) {
       + '\n"levels" ordnas niva 1 -> niva 3. For op ">=" ska vardena STIGA; for op "<=" ska de SJUNKA.'
       + '\n\nSPELARE: ' + alias + '\nNY HJALTE: ' + newHero
       + '\nSTRATEGI (roller och plan): ' + (match.currentStrategy || match.strategy || '').slice(0, 1500)
-      + '\n\nSvara ENDAST med JSON, ingen markdown. "text" = kort slagkraftig svenska, max 12 ord:'
+      + '\n\nSvara ENDAST med JSON, ingen markdown. Antingen {"keep":true}, eller en ny utmaning dar "text" = kort slagkraftig svenska, max 12 ord:'
       + '\n{"text":"...","metric":"...","op":">=","levels":[42,60,85]}';
 
     const text = (await callClaude(prompt, 500)).replace(/```json|```/g, '').trim();
@@ -1788,6 +1803,7 @@ async function regenerateChallengeForAlias(matchId, alias, newHero) {
     const jsonEnd = text.lastIndexOf('}');
     if (jsonStart === -1 || jsonEnd === -1) return;
     const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
+    if (parsed.keep === true) { console.log('[GSI] Utmaning behalls for', alias, '(' + newHero + ', ' + (reason || 'ban') + '):', oldCh.text); return; }
     if (!validChallengeShape(parsed)) return;
 
     // Las om binen — annan skrivning kan ha hunnit fore under AI-anropet
@@ -2519,7 +2535,7 @@ async function followActualPick(steamid64, actualHero) {
     + (isBackup ? ' (planerad reserv)' : ' (eget val, inte i planen)');
   await writeMatches(matches);
   console.log('[RESERV] ' + alias + ' valde ' + actualHero + ' i stallet for ' + oldHero + (isBackup ? ' (reserv)' : ''));
-  regenerateChallengeForAlias(match.id, alias, actualHero).catch(e => console.error('[RESERV] Utmaning-regen fel:', e.message));
+  regenerateChallengeForAlias(match.id, alias, actualHero, isBackup ? 'reserv' : 'eget').catch(e => console.error('[RESERV] Utmaning-regen fel:', e.message));
 }
 let gsiBanCaptureState = { matchId: null, lastReq: 0 }; // ban-logg-OCR-flodet (All Pick), fragar hela HERO_SELECTION-fasen
 
@@ -2603,7 +2619,7 @@ async function applyNewlyUnavailableHeroes(newlyUnavailable) {
   // samma fire-and-forget-monster som generateChallengesForMatch anvander
   // nar matchen sparas forsta gangen.
   swapped.forEach(({ alias, newHero }) => {
-    regenerateChallengeForAlias(match.id, alias, newHero).catch(e => console.error('[GSI] Utmaning-regen fel:', e.message));
+    regenerateChallengeForAlias(match.id, alias, newHero, 'ban').catch(e => console.error('[GSI] Utmaning-regen fel:', e.message));
   });
 }
 
