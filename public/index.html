@@ -2181,8 +2181,26 @@ async function loadNow() {
   var liveId = status && (status.liveMatchId || status.latestMatchId);
   if(liveId) cur = matches.find(function(m){ return m.id === liveId; });
   if(!cur && matches.length) cur = matches.slice().sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); })[0];
+  // Flera gang samtidigt: alla aktiva strats (< 3 h, ej spelade/lankade) gar att valja mellan
+  var activeStrats = matches.filter(function(m){ return m.createdAt && m.mode !== 'auto' && !m.openDotaMatchId && (Date.now() - new Date(m.createdAt).getTime()) < 3*60*60*1000; })
+    .sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); });
+  if(window._nowPickId){ var picked = activeStrats.find(function(m){ return m.id === window._nowPickId; }); if(picked) cur = picked; }
 
   el.textContent = '';
+  if(activeStrats.length > 1) {
+    var bar = document.createElement('div');
+    bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;font-size:13px;color:var(--text-dim)';
+    bar.appendChild(document.createTextNode('Aktiva strats:'));
+    activeStrats.forEach(function(m){
+      var b = document.createElement('button');
+      b.className = 'btn' + (cur && m.id === cur.id ? ' btn-gold' : '');
+      b.style.cssText = 'padding:4px 10px;font-size:12px';
+      b.textContent = (m.name || 'Strat') + ' — ' + Object.keys(m.currentDraft || m.draft || {}).join(', ');
+      b.onclick = function(){ window._nowPickId = m.id; loadNow(); };
+      bar.appendChild(b);
+    });
+    el.appendChild(bar);
+  }
 
   if(!cur) {
     var empty = document.createElement('div');

@@ -1530,7 +1530,7 @@ async function createPubMatch(sess, ownHeroes, enemyHeroes) {
   await writeMatches(matches);
   sess.playbookMatchId = match.id;
   Object.keys(sess.players).forEach(a => { if (pubArmed[a]) pubArmed[a].playbookMatchId = match.id; });
-  serverStatus.latestMatchId = match.id;
+  // (latestMatchId rors inte: TV:n ska inte kora en presentation for en pubmatch)
   liveMatchId = match.id;
   // Las Dota-matchen+laget till pub-matchen direkt (se FLERA MATCHER SAMTIDIGT)
   gsiBinding[sess.dotaMatchId + ':' + sess.team] = match.id;

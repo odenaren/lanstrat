@@ -1481,9 +1481,19 @@ var _lastStudioToken = null;
 
 // Polling
 var _pollGenerating = false;
+// Ko: tva strats skapade tatt (tva gang pa LAN:et) — den andra presentationen spelas
+// direkt efter den forsta i stallet for att tyst hoppas over (runReveal avbryter om _isPlaying)
+var _revealQueue = [];
 setInterval(async function() {
   if(!_initDone) return;
   try {
+    if(!_isPlaying && _revealQueue.length) {
+      var qId = _revealQueue.shift();
+      var qResp = await fetch('/api/matches/' + qId);
+      var qData = await qResp.json();
+      runReveal(qId, qData.gameNumber || 1).catch(function(e){ console.error('TV:', e); _isPlaying = false; show('idle'); });
+      return;
+    }
     var resp = await fetch('/api/status');
     var status = await resp.json();
 
@@ -1512,13 +1522,21 @@ setInterval(async function() {
       _pollGenerating = false;
       var matchId = status.latestMatchId;
       var isNewMatch = matchId && matchId !== _lastMatchId;
-      if(isNewMatch) {
+      if(isNewMatch && _isPlaying) {
+        _lastMatchId = matchId;
+        if(_revealQueue.indexOf(matchId) === -1) _revealQueue.push(matchId);
+      } else if(isNewMatch) {
         _lastMatchId = matchId;
         var mResp2 = await fetch('/api/matches/' + matchId);
         var mData2 = await mResp2.json();
         var gameNumber2 = mData2.gameNumber || 1;
         runReveal(matchId, gameNumber2).catch(function(e){ console.error('TV:', e); _isPlaying = false; show('idle'); });
       }
+    } else if(!status.generating && !_pollGenerating && status.latestMatchId && status.latestMatchId !== _lastMatchId) {
+      // Ny strat utan att vi sag generating-flanken (tva strats genererade samtidigt fran
+      // tva enheter delar en generating-flagga) — kolla in den i kon i stallet for att missa den
+      _lastMatchId = status.latestMatchId;
+      if(_revealQueue.indexOf(status.latestMatchId) === -1) _revealQueue.push(status.latestMatchId);
     }
   } catch(e) {}
 }, 2000);
