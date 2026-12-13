@@ -1094,7 +1094,8 @@ app.get('/api/status', (req, res) => {
     const ms = gsiMatchState[id];
     if (ms && ms.at && Date.now() - ms.at < 3 * 60 * 60 * 1000) live[id] = { state: ms.lastState, clock: ms.clock || 0, at: ms.at };
   });
-  res.json(Object.assign({ liveMatchId: liveMatchId, live: live }, serverStatus));
+  // aliasMatch: spelare -> den strat GSI kopplat spelaren till (Nu-sidans "Din match")
+  res.json(Object.assign({ liveMatchId: liveMatchId, live: live, aliasMatch: gsiAliasMatch }, serverStatus));
 });
 app.post('/api/status/generating', (req, res) => {
   serverStatus.generating = !!req.body.generating;

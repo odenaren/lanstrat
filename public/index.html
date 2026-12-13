@@ -2234,11 +2234,24 @@ async function loadNow() {
   // Pagaende matcher: strats < 3 h, ej auto, ej lankade (lankad = spelad -> forsvinner fran overblicken)
   var activeStrats = matches.filter(function(m){ return m.createdAt && m.mode !== 'auto' && !m.openDotaMatchId && (Date.now() - new Date(m.createdAt).getTime()) < NOW_ACTIVE_MS; })
     .sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); });
+  // Kasserade strats (omgenererade): ej startade och alla spelare finns i en nyare strat -> dolj
+  activeStrats = activeStrats.filter(function(m, i){
+    if(live[m.id]) return true;
+    var mine = Object.keys(nowDraftOf(m));
+    return !activeStrats.slice(0, i).some(function(n){ var nd = nowDraftOf(n); return mine.length && mine.every(function(a){ return Object.prototype.hasOwnProperty.call(nd, a); }); });
+  });
+  // Din match: den strat GSI kopplat dig till, annars din nyaste aktiva
+  var aliasMatch = (status && status.aliasMatch) || {};
+  var myMatchId = null;
+  if(me) {
+    if(aliasMatch[me] && activeStrats.some(function(m){ return m.id === aliasMatch[me]; })) myMatchId = aliasMatch[me];
+    else { var mm0 = activeStrats.find(function(m){ return Object.prototype.hasOwnProperty.call(nowDraftOf(m), me); }); if(mm0) myMatchId = mm0.id; }
+  }
 
   // Vald match: manuellt vald > din nyaste aktiva > livefunktionernas > nyaste aktiva > senaste overhuvudtaget
   var cur = null;
   if(window._nowPickId) cur = matches.find(function(m){ return m.id === window._nowPickId; }) || null;
-  if(!cur && me) cur = activeStrats.find(function(m){ return Object.prototype.hasOwnProperty.call(nowDraftOf(m), me); }) || null;
+  if(!cur && myMatchId) cur = activeStrats.find(function(m){ return m.id === myMatchId; }) || null;
   if(!cur && status && status.liveMatchId) cur = activeStrats.find(function(m){ return m.id === status.liveMatchId; }) || null;
   if(!cur && activeStrats.length) cur = activeStrats[0];
   if(!cur && matches.length) cur = matches.slice().sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); })[0];
@@ -2282,7 +2295,7 @@ async function loadNow() {
     var grid = document.createElement('div');
     grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;margin-bottom:16px';
     activeStrats.forEach(function(m){
-      var d = nowDraftOf(m), mine = !!(me && Object.prototype.hasOwnProperty.call(d, me)), sel = cur && m.id === cur.id;
+      var d = nowDraftOf(m), mine = m.id === myMatchId, sel = cur && m.id === cur.id;
       var c = document.createElement('div');
       c.style.cssText = 'cursor:pointer;background:var(--surface);border:1px solid ' + (sel ? 'var(--gold)' : 'var(--border)') + ';border-radius:6px;padding:10px 12px;' + (sel ? 'box-shadow:0 0 14px -6px var(--gold)' : '');
       c.onclick = function(){ window._nowPickId = m.id; loadNow(); };
