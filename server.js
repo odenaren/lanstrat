@@ -1040,6 +1040,11 @@ app.get('/studio/:odId/:file', async (req, res) => {
 
 // ── STATUS (polling) ─────────────────────────────────
 let serverStatus = { generating: false, latestMatchId: null, replayToken: null, studioMatchId: null, studioToken: null };
+// Tva olika saker som forr delade latestMatchId (TODO 2026-07-27): latestMatchId = vad TV:n visar
+// (andras av repris), liveMatchId = vilken match GSI/overlay/itemtips/auto-lankning jobbar mot.
+// Satts BARA nar en ny match skapas (LAN-strat eller pub) och vid omstart — en repris pa TV:n
+// mitt i kvallen kan inte langre peka om livefunktionerna till en gammal match.
+let liveMatchId = null;
 // ── SJALVDIAGNOSTIK ────────────────────────────────────────────────────────
 // Hela underlaget for "varfor lastes inte draften av?" i ett svar: hur manga
 // capture-requests servern skickade per spelare, om overlayn svarade, vad varje
@@ -1053,6 +1058,7 @@ app.get('/api/diag', (req, res) => {
     // av for matchen (fiender/items fanns redan — eller, fore 2026-08-16, att en
     // misslyckad JSONBin-lasning sag ut som en tom matchlista).
     latestMatchId: serverStatus.latestMatchId,
+    liveMatchId: liveMatchId,
     captureState: { matchId: gsiCaptureState.matchId, done: gsiCaptureState.done, byAlias: gsiCaptureState.byAlias },
     captureAccumSides: Object.keys(gsiCaptureAccum.bySide || {}),
     gsiTeamsKnown: Object.keys(gsiTeamBySteamId).length,
@@ -1069,7 +1075,7 @@ app.get('/api/diag/capture/:id.png', (req, res) => {
   res.send(buf);
 });
 
-app.get('/api/status', (req, res) => res.json(serverStatus));
+app.get('/api/status', (req, res) => res.json(Object.assign({ liveMatchId: liveMatchId }, serverStatus)));
 app.post('/api/status/generating', (req, res) => {
   serverStatus.generating = !!req.body.generating;
   res.json(serverStatus);
@@ -1267,8 +1273,8 @@ app.post('/api/overlay-capture', async (req, res) => {
     // just den sloten sakert. Vi slar ihop per position (hogst score vinner) och
     // utvarderar den SAMMANSLAGNA avlasningen. Nyckel: matchId + fiendesida, sa en
     // spelare pa fel lag aldrig matar in vart eget lag i samma hink.
-    if (gsiCaptureAccum.matchId !== serverStatus.latestMatchId) {
-      gsiCaptureAccum = { matchId: serverStatus.latestMatchId, bySide: {} };
+    if (gsiCaptureAccum.matchId !== liveMatchId) {
+      gsiCaptureAccum = { matchId: liveMatchId, bySide: {} };
     }
     const bucket = gsiCaptureAccum.bySide[enemySide] || (gsiCaptureAccum.bySide[enemySide] = { slots: null, since: 0 });
     // Merge ar synkron (ingen await mellan las och skriv) sa samtidiga POST:ar
@@ -1314,7 +1320,7 @@ app.post('/api/overlay-capture', async (req, res) => {
     }
 
     const partial = !merged.ok; // deltraff → nagra slots kunde inte lasas sakert
-    const generated = await generateItemTipsForMatch(serverStatus.latestMatchId, heroesToUse, partial);
+    const generated = await generateItemTipsForMatch(liveMatchId, heroesToUse, partial);
     // Push ALLTID nagot har — annars ser spelaren tyst ingenting alls om
     // generateItemTipsForMatch av nagon anledning inte genererade (redan gjort,
     // ingen matchad match, saknad strategitext) trots att fienderna las av korrekt.
@@ -1509,7 +1515,8 @@ async function createPubMatch(sess, ownHeroes, enemyHeroes) {
   await writeMatches(matches);
   sess.playbookMatchId = match.id;
   Object.keys(sess.players).forEach(a => { if (pubArmed[a]) pubArmed[a].playbookMatchId = match.id; });
-  serverStatus.latestMatchId = match.id; // sa itemtiming-paminnelserna (GAME_IN_PROGRESS-blocket i /api/gsi) hittar matchen
+  serverStatus.latestMatchId = match.id;
+  liveMatchId = match.id; // sa itemtiming-paminnelserna (GAME_IN_PROGRESS-blocket i /api/gsi) hittar matchen
 
   // Utmaningarna genereras av anroparen (overlay-capture) EFTER item-tipsen och
   // recapen, sa att recapen hinner visas i overlayn innan utmaningen pushas dit.
@@ -2486,6 +2493,7 @@ app.post('/api/matches', async (req, res) => {
     matches.unshift(match);
     await writeMatches(matches);
     serverStatus.latestMatchId = match.id;
+    liveMatchId = match.id;
     // Generera announcer-ljud i bakgrunden — klart innan TV:n når hype-skärmen
     const spokenText = match.hypeSpoken || match.hype;
     if (spokenText) generateHypeAudio(match.id, spokenText).catch(e => console.error('Hype TTS:', e.message));
@@ -3088,9 +3096,9 @@ async function followActualPick(steamid64, actualHero) {
   const alias = await findAliasBySteamId64(steamid64);
   if (!alias) return;
   const matches = await readMatches();
-  const match = matches.find(m => m.id === serverStatus.latestMatchId);
+  const match = matches.find(m => m.id === liveMatchId);
   if (!match || match.openDotaMatchId) return;
-  // latestMatchId kan peka pa en gammal match (repris pa TV:n, se TODO) — rör bara en farsk
+  // Extra sakerhet: rör bara en farsk match
   if (Date.now() - new Date(match.createdAt).getTime() > 3 * 60 * 60 * 1000) return;
   const planned = match.currentDraft || match.draft || {};
   if (!(alias in planned) || studioNormHero(planned[alias]) === studioNormHero(actualHero)) return;
@@ -3115,7 +3123,7 @@ let gsiBanCaptureState = { matchId: null, lastReq: 0 }; // ban-logg-OCR-flodet (
 async function applyNewlyUnavailableHeroes(newlyUnavailable) {
   if (newlyUnavailable.length === 0) return;
   const matches = await readMatches();
-  const match = matches.find(m => m.id === serverStatus.latestMatchId);
+  const match = matches.find(m => m.id === liveMatchId);
   const plannedDraft = match ? (match.currentDraft || match.draft || {}) : {};
   const affected = Object.keys(plannedDraft).filter(alias => newlyUnavailable.includes(plannedDraft[alias]));
   if (!match || affected.length === 0) return;
@@ -3208,8 +3216,8 @@ app.post('/api/gsi', async (req, res) => {
 
     // Matchslut -> lanka automatiskt och visa utmaningsutfallen (se autoLinkMatch)
     if (state === 'DOTA_GAMERULES_STATE_POST_GAME' && body.map && body.map.matchid && body.map.matchid !== '0'
-        && body.player && body.player.steamid && serverStatus.latestMatchId) {
-      scheduleAutoLink(serverStatus.latestMatchId, String(body.map.matchid), body.player.steamid);
+        && body.player && body.player.steamid && liveMatchId) {
+      scheduleAutoLink(liveMatchId, String(body.map.matchid), body.player.steamid);
     }
 
     const myTeam = body.player && body.player.team_name; // 'radiant' | 'dire'
@@ -3315,12 +3323,12 @@ app.post('/api/gsi', async (req, res) => {
     // gsiSeenUnavailable ackumulera over flera avlasningar, samma monster
     // som CM-blocket ovan.
     // ── RESERV: visa spelarens plan + reservhjalte i overlayn nar hjaltevalet borjar ──
-    if (RESERV_ENABLED && state === 'DOTA_GAMERULES_STATE_HERO_SELECTION' && serverStatus.latestMatchId && body.player.steamid) {
-      if (reservPushed.matchId !== serverStatus.latestMatchId) reservPushed = { matchId: serverStatus.latestMatchId, aliases: {} };
+    if (RESERV_ENABLED && state === 'DOTA_GAMERULES_STATE_HERO_SELECTION' && liveMatchId && body.player.steamid) {
+      if (reservPushed.matchId !== liveMatchId) reservPushed = { matchId: liveMatchId, aliases: {} };
       const rAlias = await findAliasBySteamId64(body.player.steamid);
       if (rAlias && !reservPushed.aliases[rAlias]) {
         reservPushed.aliases[rAlias] = true;
-        const rMatch = (await readMatches()).find(m => m.id === serverStatus.latestMatchId);
+        const rMatch = (await readMatches()).find(m => m.id === liveMatchId);
         const rHero = rMatch && (rMatch.currentDraft || rMatch.draft || {})[rAlias];
         const rBackup = rMatch && rMatch.backups && rMatch.backups[rAlias];
         if (rHero && rBackup && rBackup !== rHero) pushOverlay(rAlias, 'reserv', 'Din plan', 'Spela ' + rHero + '. Om ' + rHero + ' bannas eller tas: ' + rBackup + '.');
@@ -3331,9 +3339,9 @@ app.post('/api/gsi', async (req, res) => {
     // Forst fran STRATEGY_TIME (alla val lasta i All Pick): om blocket fylls redan av en hovrad,
     // olast hjalte under HERO_SELECTION ar overifierat (gsi-logger.js samlar in det) — utoka da.
     // Syns hjalten forst vid PRE_GAME/GAME_IN_PROGRESS rattas draften da i stallet. ──
-    if (RESERV_ENABLED && serverStatus.latestMatchId && body.player.steamid && body.hero && body.hero.name
+    if (RESERV_ENABLED && liveMatchId && body.player.steamid && body.hero && body.hero.name
         && /STRATEGY_TIME|TEAM_SHOWCASE|WAIT_FOR_MAP_TO_LOAD|PRE_GAME|GAME_IN_PROGRESS/.test(state || '')) {
-      const seenKey = serverStatus.latestMatchId + ':' + body.player.steamid;
+      const seenKey = liveMatchId + ':' + body.player.steamid;
       if (reservActualSeen[seenKey] !== body.hero.name) {
         reservActualSeen[seenKey] = body.hero.name;
         const actual = await gsiHeroToAppName(body.hero.name);
@@ -3343,9 +3351,9 @@ app.post('/api/gsi', async (req, res) => {
       }
     }
 
-    if (state === 'DOTA_GAMERULES_STATE_HERO_SELECTION' && serverStatus.latestMatchId && body.player.steamid) {
-      if (gsiBanCaptureState.matchId !== serverStatus.latestMatchId) {
-        gsiBanCaptureState = { matchId: serverStatus.latestMatchId, lastReq: 0 };
+    if (state === 'DOTA_GAMERULES_STATE_HERO_SELECTION' && liveMatchId && body.player.steamid) {
+      if (gsiBanCaptureState.matchId !== liveMatchId) {
+        gsiBanCaptureState = { matchId: liveMatchId, lastReq: 0 };
       }
       if (Date.now() - gsiBanCaptureState.lastReq > 10000) {
         gsiBanCaptureState.lastReq = Date.now();
@@ -3358,13 +3366,13 @@ app.post('/api/gsi', async (req, res) => {
     // spelarens overlay om en topbar-screenshot och las fienderna darifran
     // istallet (POST /api/overlay-capture + topbar-match.js) ──
     if ((state === 'DOTA_GAMERULES_STATE_PRE_GAME' || state === 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS')
-        && serverStatus.latestMatchId && body.player.steamid) {
-      if (gsiCaptureState.matchId !== serverStatus.latestMatchId) {
-        gsiCaptureState = { matchId: serverStatus.latestMatchId, done: false, byAlias: {} };
+        && liveMatchId && body.player.steamid) {
+      if (gsiCaptureState.matchId !== liveMatchId) {
+        gsiCaptureState = { matchId: liveMatchId, done: false, byAlias: {} };
       }
       if (!gsiCaptureState.done) {
         const capMatches = await readMatches();
-        const capMatch = capMatches.find(m => m.id === serverStatus.latestMatchId);
+        const capMatch = capMatches.find(m => m.id === liveMatchId);
         if (capMatch && !capMatch.items && !(capMatch.enemies || []).length) {
           // Fraga VARJE spelare i matchen (egen throttle+attempts per alias), inte
           // bara en — flera skarmar/upplosningar tacker varandras osakra slots via
@@ -3372,8 +3380,8 @@ app.post('/api/gsi', async (req, res) => {
           const capAlias = await findAliasBySteamId64(body.player.steamid);
           if (capAlias) {
             const st = gsiCaptureState.byAlias[capAlias] || (gsiCaptureState.byAlias[capAlias] = { lastReq: 0, attempts: 0 });
-            if (state === 'DOTA_GAMERULES_STATE_PRE_GAME' && gsiPregameAt.matchId !== serverStatus.latestMatchId) {
-              gsiPregameAt = { matchId: serverStatus.latestMatchId, at: Date.now() };
+            if (state === 'DOTA_GAMERULES_STATE_PRE_GAME' && gsiPregameAt.matchId !== liveMatchId) {
+              gsiPregameAt = { matchId: liveMatchId, at: Date.now() };
             }
             const settled = state !== 'DOTA_GAMERULES_STATE_PRE_GAME' || Date.now() - gsiPregameAt.at >= GSI_CAPTURE_PREGAME_DELAY_MS;
             if (settled && st.attempts < GSI_CAPTURE_MAX_ATTEMPTS && Date.now() - st.lastReq > GSI_CAPTURE_RETRY_MS) {
@@ -3399,14 +3407,14 @@ app.post('/api/gsi', async (req, res) => {
           const prefPlayers = await readPlayers();
           const prefPlayer = prefPlayers.find(pl => pl.name === alias);
 
-          if (gsiItemCache.matchId !== serverStatus.latestMatchId) {
-            gsiItemCache = { matchId: serverStatus.latestMatchId, timingsByAlias: {} };
+          if (gsiItemCache.matchId !== liveMatchId) {
+            gsiItemCache = { matchId: liveMatchId, timingsByAlias: {} };
             gsiRemindedItems = new Set();
             gsiRemindedChallenges = new Set();
           }
           if (!(alias in gsiItemCache.timingsByAlias)) {
             const matches = await readMatches();
-            const match = matches.find(m => m.id === serverStatus.latestMatchId);
+            const match = matches.find(m => m.id === liveMatchId);
             if (match && match.items) {
               gsiItemCache.timingsByAlias[alias] = parsePlayerItemTimings(match.items, alias);
               // Synliggor tyst bortfall: itemtips finns men ingen parsebar
@@ -3435,13 +3443,13 @@ app.post('/api/gsi', async (req, res) => {
           // vid in-game-minut 15. Klockstyrt via GSI sa "start" = faktisk
           // matchstart och "15" = faktisk matchminut, oberoende av fladet. ──
           const clockMin = ((body.map && body.map.clock_time) || 0) / 60;
-          const startKey = serverStatus.latestMatchId + '|' + alias + '|start';
-          const midKey = serverStatus.latestMatchId + '|' + alias + '|15min';
+          const startKey = liveMatchId + '|' + alias + '|start';
+          const midKey = liveMatchId + '|' + alias + '|15min';
           const needStart = !gsiRemindedChallenges.has(startKey);
           const needMid = clockMin >= 15 && !gsiRemindedChallenges.has(midKey);
           if (needStart || needMid) {
             const chMatches = await readMatches();
-            const chMatch = chMatches.find(m => m.id === serverStatus.latestMatchId);
+            const chMatch = chMatches.find(m => m.id === liveMatchId);
             const ch = (chMatch && Array.isArray(chMatch.challenges)) ? chMatch.challenges.find(c => c.alias === alias) : null;
             if (ch) {
               if (needStart) {
@@ -3461,7 +3469,7 @@ app.post('/api/gsi', async (req, res) => {
 
     if (!justEnteredStrategyTime) return;
     if (enemyHeroes.length < 5) return; // ofullstandig draft-data (eller All Pick, dar draft alltid ar tom — capture-flodet tar over dar)
-    await generateItemTipsForMatch(serverStatus.latestMatchId, enemyHeroes);
+    await generateItemTipsForMatch(liveMatchId, enemyHeroes);
   } catch(e) { console.error('[GSI] Fel:', e.message); }
 });
 
@@ -3480,8 +3488,9 @@ app.listen(PORT, async () => {
     const recent = (await readMatches())
       .filter(m => m.createdAt && m.mode !== 'auto' && Date.now() - new Date(m.createdAt).getTime() < 4 * 60 * 60 * 1000)
       .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
-    if (recent && !serverStatus.latestMatchId) {
-      serverStatus.latestMatchId = recent.id;
+    if (recent && !liveMatchId) {
+      liveMatchId = recent.id;
+      if (!serverStatus.latestMatchId) serverStatus.latestMatchId = recent.id;
       console.log('[start] Aktiv match aterstalld efter omstart: ' + recent.id + ' (' + (recent.name || '') + ')');
     }
   } catch (e) { console.error('[start] Kunde inte aterstalla aktiv match:', e.message); }

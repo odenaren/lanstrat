@@ -2175,9 +2175,10 @@ async function loadNow() {
   try { matches = await apiFetch('/matches'); } catch(e){}
   try { status = await apiFetch('/status'); } catch(e){}
 
-  // Kvallens/aktuella match: serverStatus.latestMatchId annars senaste skapade
+  // Kvallens/aktuella match: den match livefunktionerna jobbar mot (liveMatchId — inte TV:ns repris), annars senaste skapade
   var cur = null;
-  if(status && status.latestMatchId) cur = matches.find(function(m){ return m.id === status.latestMatchId; });
+  var liveId = status && (status.liveMatchId || status.latestMatchId);
+  if(liveId) cur = matches.find(function(m){ return m.id === liveId; });
   if(!cur && matches.length) cur = matches.slice().sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); })[0];
 
   el.textContent = '';
