@@ -2084,7 +2084,7 @@ async function buildDuel(matches, match, aliases, players, challenges) {
   const goals = [a, b].filter(al => target[al] != null).map(al => al + ' ' + fmt(target[al]));
   return {
     a, b, metric, kind, base, target,
-    text: 'Duell i ' + def.label + ': ' + a + ' mot ' + b + (goals.length === 2 ? ' — egna mål ' + goals.join(', ') : '') + '. Den som slår sitt mål ' + (def.lowerBetter ? '(färre är bättre) ' : '') + 'mest vinner.'
+    text: 'Duell i ' + def.label + ': ' + a + ' mot ' + b + (goals.length === 2 ? ' — egna mål ' + goals.join(', ') : '') + (def.lowerBetter ? '. Den som hamnar längst under sitt mål vinner.' : '. Den som slår sitt mål mest vinner.')
   };
 }
 // Lage i duellen fran en spelares GSI-varden (rad-format som OpenDota sa samma raknefunktion funkar)
