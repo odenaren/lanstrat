@@ -117,6 +117,33 @@ på hjältens GPM-kurva. Kalibrerat mot testmatchens `gold_t`. Med den matchens 
 Pipe ~19, Crimson ~26 (köptes 26,3), BKB ~41 (köptes 38,8). Uppgraderingar (Vanguard → Crimson)
 räknas inte dubbelt. Inte testat i en riktig match än.
 
+## Gjort 2026-12-13
+
+- **`liveMatchId`** (server.js): GSI, overlay, itemtips, påminnelser och auto-länkning jobbar mot
+  `liveMatchId`, som bara sätts när en ny match skapas (LAN-strat/pub) och vid omstart. En repris på TV:n
+  ändrar bara `latestMatchId`. Nu-sidan visar `liveMatchId`.
+- **Utmaningsformat (LAN)** — koden väljer format, AI:n skriver bara slagord:
+  - *Revansch*: missade spelaren förra utmaningen (nivå 0) får hen samma mått igen i ~60 % av fallen
+    (max 2 per match, aldrig revansch på revansch). Nivåerna räknas om för nya hjälten. Märks REVANSCH
+    på TV:n och i Playbook.
+  - *Duell*: en per match. AI:n anger position 1–5 per spelare (`pos` på utmaningen; annars gissas
+    core/support ur hjältens OpenDota-roller). Paret roterar (alla par innan något upprepas, samma sorts
+    roll vid lika). Mått efter roll: core–core GPM/last hits/kills/XPM/deaths, support–support
+    assists/deaths/XPM, core–support bara deaths/XPM. Inga skademått: GSI skickar inte skada live.
+    Varje spelare får ett eget mål (sin median-percentil omräknad till hjälten); vinner gör den som slår
+    sitt mål mest. Lägesrapport i båda duellanternas overlay vid minut 12, 22 och 32 (kräver GSI från
+    båda), resultat i overlayn vid auto-länkning, eget kort på TV:ns utmaningsskärm, rad i Playbook,
+    och eftersnacket får `duel` i MATCH DATA.
+- **Installationsfil för overlayn**: Trupp-sidan → "Installera overlay (Windows)" ger
+  `dhs-overlay-installera.bat`. Den hämtar `overlay/install-overlay.ps1` från servern och installerar
+  till `%LOCALAPPDATA%\DHS-Overlay`: overlay-filer + config.js, Node (winget) vid behov, Electron,
+  GSI-filen i Dota-mappen (hittas via Steams libraryfolders.vdf), autostart via genväg i Autostart,
+  startar overlayn och kontrollerar att Steam-kontot känns igen (`/api/overlay/whoami/:id`). Visar OK/FEL
+  per steg. Kan köras om för att uppdatera. Delarna som bara läser är testade på speldatorn; hela
+  installationen är inte körd (den ändrar autostart och installerar program).
+- Skärmar som inte är 16:9: ingen ändring. Avläsningen slås ihop över alla datorer (bästa träff per slot),
+  och en felproportionerad skärm ger låga scorer som inte tar över.
+
 ## Pågående: motståndarhjältar utan skärmavläsning
 
 Nuvarande lösning (overlay → skärmdump av topbaren → template matching i `topbar-match.js`) fungerar
