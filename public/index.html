@@ -3413,6 +3413,12 @@ async function loadOpenDotaStats(m) {
       }
       html += '<div style="font-size:13px;padding:3px 0">' + line + '</div>';
     });
+    // Matchens priser (GSI, servern delar ut efter matchslut)
+    if(m.gsiAwards && (m.gsiAwards.awards||[]).length){
+      html += '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #8e44ad33;font-size:13px"><strong style="color:#e0a030">🏆 Matchens priser</strong>'
+        + m.gsiAwards.awards.map(function(a){ return '<div style="padding:2px 0">' + escCh(a.title) + ': <strong>' + escCh(a.alias) + '</strong> <span style="color:var(--text-dim);font-size:12px">(' + escCh(a.text) + ')</span></div>'; }).join('')
+        + '</div>';
+    }
     // Duell (servern utvarderar vid lankning: vem slog sitt eget snitt mest)
     if(m.duel){
       var dr = m.duelResult, dl = '<strong style="color:#e0a030">⚔ ' + escCh(m.duel.text) + '</strong>';

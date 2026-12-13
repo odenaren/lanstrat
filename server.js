@@ -854,6 +854,8 @@ async function generateStudioForMatch(strategyMatch, force) {
     biggest_teamfights: teamfights,
     roshan_kills: roshans,
     personal_challenges: challengeResults,
+    match_awards: (strategyMatch && strategyMatch.gsiAwards && strategyMatch.gsiAwards.awards && strategyMatch.gsiAwards.awards.length)
+      ? strategyMatch.gsiAwards.awards.map(a => ({ award: a.title, player: a.alias, detail: a.text })) : null,
     duel: (strategyMatch && strategyMatch.duel && strategyMatch.duelResult && strategyMatch.duelResult.matched) ? {
       players: [strategyMatch.duel.a, strategyMatch.duel.b], stat: strategyMatch.duel.metric,
       winner: strategyMatch.duelResult.winner || 'draw',
@@ -904,6 +906,7 @@ async function generateStudioForMatch(strategyMatch, force) {
     + 'L3 nearly impossible); achieved_level says how far they got (0 = missed even L1, 3 = the near-impossible feat). '
     + 'Weave the 1-3 most interesting outcomes into the discussion — a level 3 is a huge deal, a 0 is a flop. Do NOT recite the full challenge list.'
     + ' If duel is present: two DHS players were in a head-to-head duel — who beat their OWN usual level in that stat by the most (vs_own_average, in percentile points). A quick jab about the duel winner is welcome.'
+    + ' If match_awards is present: fun live-tracked awards for the DHS players (e.g. most distance run, most time dead, most gold left unspent). Pick at most one or two that fit the story — they are jokes and colour, not analysis.'
     + '\n\nTEAMFIGHT: biggest_teamfights in MATCH DATA contains the single most decisive teamfight of the match (net_gold_swing, dhs_won, deaths, who was involved). '
     + 'If — and only if — the conversation naturally reaches that part of the match, have one voice describe what was at stake and who came out ahead. '
     + 'Do not force it in, do not invent a different fight, and never state an exact game-clock time (you don\'t have one, only an approximate minute). '
@@ -3294,6 +3297,90 @@ function gsiM(matchId) {
   });
 }
 let gsiLastItemCheck = {}; // alias -> timestamp, throttlar JSONBin-lasningar under matchen
+
+// ── MATCHENS PRISER (GSI, 2026-12-13) ───────────────────────────────────────────────
+// Samlas in fran varje spelares egen GSI under GAME_IN_PROGRESS (bara spelare med GSI
+// igang raknas). Faltet i payloaden verifierat mot riktig GSI-dump 2026-12-12 (hero.xpos/
+// ypos/alive/health_percent/stunned/hexed/silenced, player.gold/commands_issued/
+// gold_from_hero_kills/gold_from_creep_kills). Ligger i minnet tills matchen tar slut
+// (en omstart mitt i en match nollstaller den matchens priser). Vid POST_GAME vantar
+// vi in alla spelares sista tick, sparar match.gsiAwards och pushar priserna till overlayn.
+const gsiAwardStats = {}; // Playbook-match-id -> alias -> rakneverk
+const gsiAwardsDone = new Set();
+const MAP_WIDTH_UNITS = 16000; // ungefarlig kartbredd i Dota-enheter (for "kartbredder")
+function trackAwardStats(matchId, alias, body) {
+  const h = body.hero || {}, p = body.player || {}, clock = (body.map && body.map.clock_time) || 0;
+  const all = gsiAwardStats[matchId] || (gsiAwardStats[matchId] = {});
+  const s = all[alias] || (all[alias] = { dist: 0, enemySide: 0, alive: 0, dead: 0, disabled: 0, nearDeath: 0, low: false,
+    maxGold: 0, heroGold: 0, creepGold: 0, commands: 0, clock: 0, lastClock: null, lastX: null, lastY: null });
+  const dt = s.lastClock == null ? 0 : Math.max(0, Math.min(5, clock - s.lastClock)); // klockan star still vid paus
+  s.lastClock = clock; s.clock = Math.max(s.clock, clock);
+  if (h.alive === false) { s.dead += dt; s.low = false; s.lastX = null; }
+  else if (h.alive === true) {
+    s.alive += dt;
+    if (typeof h.xpos === 'number' && typeof h.ypos === 'number') {
+      // Hopp > 1500 enheter mellan tva tick = TP/respawn, inte springande
+      if (s.lastX != null) { const d = Math.hypot(h.xpos - s.lastX, h.ypos - s.lastY); if (d <= 1500) s.dist += d; }
+      s.lastX = h.xpos; s.lastY = h.ypos;
+      const enemyHalf = p.team_name === 'radiant' ? (h.xpos + h.ypos > 0) : (h.xpos + h.ypos < 0); // Radiant-basen nere till vanster
+      if (enemyHalf) s.enemySide += dt;
+    }
+    if (h.stunned || h.hexed || h.silenced) s.disabled += dt;
+    if (typeof h.health_percent === 'number') {
+      if (h.health_percent > 0 && h.health_percent < 10) s.low = true;
+      else if (s.low && h.health_percent >= 30) { s.nearDeath++; s.low = false; } // overlevde (dor man nollstalls low ovan)
+    }
+  }
+  if (typeof p.gold === 'number') s.maxGold = Math.max(s.maxGold, p.gold);
+  if (typeof p.gold_from_hero_kills === 'number') s.heroGold = p.gold_from_hero_kills;
+  if (typeof p.gold_from_creep_kills === 'number') s.creepGold = p.gold_from_creep_kills;
+  if (typeof p.commands_issued === 'number') s.commands = p.commands_issued;
+}
+const fmtNum = v => String(v).replace('.', ',');
+const fmtMinSec = v => Math.floor(v / 60) + ' min ' + Math.round(v % 60) + ' s';
+const GSI_AWARDS = [
+  { id: 'resa', title: 'Resemästaren', val: s => s.dist / MAP_WIDTH_UNITS, min: 0.5, fmt: v => fmtNum(v.toFixed(1)) + ' kartbredder sprungna' },
+  { id: 'fiendeland', title: 'Fiendeland', val: s => s.alive > 60 ? s.enemySide / s.alive : 0, min: 0.01, fmt: v => Math.round(v * 100) + ' % av tiden på fiendens halva' },
+  { id: 'naradoden', title: 'Nära döden', val: s => s.nearDeath, min: 1, fmt: v => v + (v === 1 ? ' gång' : ' gånger') + ' under 10 % HP — och överlevde' },
+  { id: 'spoket', title: 'Spöket', val: s => s.dead, min: 1, fmt: v => fmtMinSec(v) + ' som död' },
+  { id: 'fastlast', title: 'Mest fastlåst', val: s => s.disabled, min: 1, fmt: v => Math.round(v) + ' s stunnad, hexad eller tystad' },
+  { id: 'snalvarg', title: 'Snålvarg', val: s => s.maxGold, min: 1, fmt: v => v + ' guld på fickan som mest — köp något!' },
+  { id: 'jagaren', title: 'Jägaren', val: s => (s.heroGold + s.creepGold) ? s.heroGold / (s.heroGold + s.creepGold) : 0, min: 0.01, fmt: v => Math.round(v * 100) + ' % av guldet från hjältekills' },
+  { id: 'klick', title: 'Klickmaskinen', val: s => s.clock > 120 ? s.commands / (s.clock / 60) : 0, min: 1, fmt: v => Math.round(v) + ' kommandon per minut' }
+];
+function computeGsiAwards(statsByAlias) {
+  const aliases = Object.keys(statsByAlias || {});
+  const awards = [];
+  GSI_AWARDS.forEach(a => {
+    let best = null;
+    aliases.forEach(al => { const v = a.val(statsByAlias[al]); if (v >= a.min && (!best || v > best.v)) best = { alias: al, v }; });
+    if (best) awards.push({ id: a.id, title: a.title, alias: best.alias, value: Math.round(best.v * 1000) / 1000, text: a.fmt(best.v) });
+  });
+  return awards;
+}
+// Kors en gang per match, ~45 s efter forsta POST_GAME sa alla spelares sista tick hunnit in
+async function finalizeGsiAwards(matchId) {
+  if (gsiAwardsDone.has(matchId)) return;
+  gsiAwardsDone.add(matchId);
+  await new Promise(r => setTimeout(r, 45000));
+  const stats = gsiAwardStats[matchId];
+  if (!stats || !Object.keys(stats).length) return;
+  const awards = computeGsiAwards(stats);
+  const summary = {};
+  Object.entries(stats).forEach(([al, s]) => { summary[al] = { dist: Math.round(s.dist), enemySide: Math.round(s.enemySide), alive: Math.round(s.alive),
+    dead: Math.round(s.dead), disabled: Math.round(s.disabled), nearDeath: s.nearDeath, maxGold: s.maxGold, heroGold: s.heroGold, creepGold: s.creepGold, commands: s.commands, clock: s.clock }; });
+  const matches = await readMatches();
+  const match = matches.find(m => m.id === matchId);
+  if (!match) return;
+  match.gsiAwards = { awards, stats: summary, players: Object.keys(stats), at: new Date().toISOString() };
+  await writeMatches(matches);
+  delete gsiAwardStats[matchId];
+  console.log('[Priser] ' + matchId + ': ' + awards.map(a => a.title + ' ' + a.alias).join(', '));
+  if (!awards.length) return;
+  const txt = awards.map(a => a.title + ': ' + a.alias + ' (' + a.text + ')').join('\n');
+  const players = await readPlayers();
+  Object.keys(stats).forEach(al => { if (tipsEnabled(players.find(x => x.name === al), 'challengeTipsEnabled')) pushOverlay(al, 'awards', 'Matchens priser', txt, 30000); });
+}
 let gsiRemindedItems = new Set(); // matchId|alias|itemnamn
 let gsiRemindedChallenges = new Set(); // matchId|alias|start resp. matchId|alias|15min
 let gsiDuelStats = {}; // alias -> senaste GSI-varden {heroId, clock, kills, ...,at} for duellens lagesrapporter
@@ -3467,6 +3554,11 @@ app.post('/api/gsi', async (req, res) => {
     if (state === 'DOTA_GAMERULES_STATE_POST_GAME' && dotaMid && dotaMid !== '0'
         && body.player && body.player.steamid && liveId) {
       scheduleAutoLink(liveId, dotaMid, body.player.steamid);
+    }
+    // Matchens priser: rakna varje tick under matchen, dela ut efter matchslut
+    if (state === 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS' && liveId && gAlias) trackAwardStats(liveId, gAlias, body);
+    if (state === 'DOTA_GAMERULES_STATE_POST_GAME' && liveId && gsiAwardStats[liveId]) {
+      finalizeGsiAwards(liveId).catch(e => console.error('[Priser] fel:', e.message));
     }
 
     const draft = body.draft;

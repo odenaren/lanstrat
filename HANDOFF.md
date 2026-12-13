@@ -141,6 +141,24 @@ räknas inte dubbelt. Inte testat i en riktig match än.
   startar overlayn och kontrollerar att Steam-kontot känns igen (`/api/overlay/whoami/:id`). Visar OK/FEL
   per steg. Kan köras om för att uppdatera. Delarna som bara läser är testade på speldatorn; hela
   installationen är inte körd (den ändrar autostart och installerar program).
+- **Flera matcher samtidigt** (`resolveLiveMatch`, `gsiM` i server.js): varje spelare kopplas till sin
+  senaste strat (< 4 h, spelaren i draften). Från STRATEGY_TIME låses Dota-matchid + lag → strat
+  (`gsiBinding`), så en strat som görs för nästa gäng inte kapar en pågående match och två av våra gäng
+  som möts i samma Dota-match hålls isär. Allt GSI-tillstånd (bans, capture, avläsningshink, itemtips-
+  lås, påminnelser, reserv-notiser) ligger per match. Capture-endpoints använder spelarens senast
+  upplösta match (`gsiAliasMatch`). `/api/diag` visar bindningar och per-match-tillstånd.
+  Testat på dhs27 med falska GSI-payloads (`lanstrat-tools/concurrency-test.js`): två grupper → var sin
+  strat; ny strat med en spelare ur pågående match → spelaren stannar i sin match; ny Dota-match → nya
+  straten. OBS: bindningarna ligger i minnet — en push/omstart mitt i en match faller tillbaka på
+  "senaste strat där spelaren finns".
+- **Matchens priser** (`trackAwardStats`/`finalizeGsiAwards`): räknas från varje spelares GSI under
+  matchen: Resemästaren (sträcka, TP/respawn-hopp >1500 enheter räknas bort), Fiendeland (andel tid
+  på fiendens halva), Nära döden (<10 % HP och tillbaka till 30 % utan att dö), Spöket (tid död),
+  Mest fastlåst (stun/hex/silence), Snålvarg (mest oanvänt guld), Jägaren (andel guld från
+  hjältekills), Klickmaskinen (kommandon/min). Delas ut ~45 s efter POST_GAME: overlay-notis till
+  alla med GSI, `match.gsiAwards`, rad i Playbook och `match_awards` till eftersnacket. Testat med
+  simulerad match (`lanstrat-tools/awards-test.js`), inte live. En omstart mitt i en match tappar
+  den matchens priser.
 - Skärmar som inte är 16:9: ingen ändring. Avläsningen slås ihop över alla datorer (bästa träff per slot),
   och en felproportionerad skärm ger låga scorer som inte tar över.
 
