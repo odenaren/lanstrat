@@ -1567,6 +1567,37 @@ app.get('/api/overlay-config', (req, res) => {
   res.send(content);
 });
 
+// ── INSTALLATION AV OVERLAYN (en fil per spelardator) ──────────────────────────
+// Playbook -> "Installera overlay" laddar ner en .bat som hamtar overlay/install-overlay.ps1
+// harifran och kor den: laddar ner overlayn, Node/Electron, GSI-filen, autostart, start, kontroller.
+const OVERLAY_FILES = ['main.js', 'preload.js', 'index.html', 'console-tail.js', 'package.json', 'package-lock.json', 'install-overlay.ps1'];
+app.get('/api/overlay-files/:name', (req, res) => {
+  if (!OVERLAY_FILES.includes(req.params.name)) return res.status(404).send('okand fil');
+  res.sendFile(path.join(__dirname, 'overlay', req.params.name));
+});
+app.get('/api/overlay/whoami/:accountId', async (req, res) => {
+  try {
+    const accountId = Number(req.params.accountId);
+    const p = (await readPlayers()).find(pl => playerAccountIds(pl).includes(accountId));
+    res.json({ alias: p ? p.name : null });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/overlay-installer', (req, res) => {
+  const base = process.env.PUBLIC_URL || 'https://dhs27.up.railway.app';
+  const passB64 = Buffer.from(process.env.SITE_PASSWORD || '', 'utf8').toString('base64');
+  const ps = "[Net.ServicePointManager]::SecurityProtocol='Tls12';"
+    + "$a='Basic '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('x:'+[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + passB64 + "'))));"
+    + "$p=Join-Path $env:TEMP 'dhs-install-overlay.ps1';"
+    + "Invoke-WebRequest -UseBasicParsing -Headers @{Authorization=$a} -Uri '" + base + "/api/overlay-files/install-overlay.ps1' -OutFile $p;"
+    + "& $p -Base '" + base + "' -PassB64 '" + passB64 + "'";
+  const bat = '@echo off\r\ntitle DHS Playbook - installerar overlayn\r\n'
+    + 'powershell -NoProfile -ExecutionPolicy Bypass -Command "' + ps + '"\r\n'
+    + 'echo.\r\npause\r\n';
+  res.set('Content-Type', 'application/octet-stream');
+  res.set('Content-Disposition', 'attachment; filename="dhs-overlay-installera.bat"');
+  res.send(bat);
+});
+
 // Nedladdningsbar Dota 2 GSI-cfg med ratt URL + token ifyllt.
 app.get('/api/gsi-config', (req, res) => {
   const url = (process.env.PUBLIC_URL || 'https://dhs27.up.railway.app') + '/api/gsi';
