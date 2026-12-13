@@ -2142,6 +2142,42 @@ function allPairings(list) {
   });
   return out;
 }
+// Duelltexten (samma for nya dueller och nar en spelare byter hjalte i draften)
+function duelText(d, draft) {
+  const def = CHALLENGE_CALIBRATED[d.metric];
+  if (d.shadow) {
+    const a = d.a, tg = d.target && d.target[a];
+    const norm = tg != null ? fmtDuel(tg) + ' ' + def.label + (draft[a] ? ' på ' + draft[a] : '') : 'din normala nivå';
+    return 'Skuggduell i ' + def.label + ': ' + a + ' mot sin egen skugga. '
+      + (def.lowerBetter ? 'Håll dig under din normala nivå för att vinna' : 'Slå din normala nivå för att vinna')
+      + ' (normalt ' + norm + ').';
+  }
+  const norms = [d.a, d.b].filter(al => d.target && d.target[al] != null).map(al => al + ' ' + fmtDuel(d.target[al]) + (draft[al] ? ' på ' + draft[al] : ''));
+  return 'Duell i ' + def.label + ': ' + d.a + ' mot ' + d.b + '. '
+    + (def.lowerBetter ? 'Vem hamnar längst under sin egen normala nivå?' : 'Vem överträffar sin egen normala nivå mest?')
+    + (norms.length === 2 ? ' Normalt gör ' + norms.join(' och ') + '.' : '');
+}
+// Spelaren bytte hjalte i draften: rakna om spelarens normala niva i sina dueller for den nya hjalten
+// (egen percentil `base` ar oberoende av hjalten, bara `target` och texten andras)
+async function updateDuelsForHero(matchId, alias) {
+  try {
+    const matches = await readMatches();
+    const match = matches.find(m => m.id === matchId);
+    if (!match || !Array.isArray(match.duels) || !match.duels.some(d => d.a === alias || d.b === alias)) return;
+    const draft = match.currentDraft || match.draft || {};
+    const players = await readPlayers();
+    const ids = await heroNameToIdMap();
+    for (const d of match.duels) {
+      if (d.a !== alias && d.b !== alias) continue;
+      const s = await duelSide(alias, CHALLENGE_CALIBRATED[d.metric], draft, players, ids);
+      d.base = Object.assign({}, d.base, { [alias]: s.base });
+      d.target = Object.assign({}, d.target, { [alias]: s.target });
+      d.text = duelText(d, draft);
+      console.log('[Duell] uppdaterad for', alias, '(' + draft[alias] + '):', d.text);
+    }
+    await writeMatches(matches);
+  } catch (e) { console.error('[Duell] kunde inte uppdatera for', alias, e.message); }
+}
 async function buildDuels(matches, match, aliases, players, challenges) {
   if (!aliases.length) return [];
   const draft = match.currentDraft || match.draft || {};
@@ -2188,26 +2224,18 @@ async function buildDuels(matches, match, aliases, players, challenges) {
     const def = CHALLENGE_CALIBRATED[metric];
     const sa = await duelSide(a, def, draft, players, ids), sb = await duelSide(b, def, draft, players, ids);
     const base = { [a]: sa.base, [b]: sb.base }, target = { [a]: sa.target, [b]: sb.target };
-    const norms = [a, b].filter(al => target[al] != null).map(al => al + ' ' + fmtDuel(target[al]) + (draft[al] ? ' på ' + draft[al] : ''));
-    duels.push({
-      a, b, shadow: false, metric, kind, base, target,
-      text: 'Duell i ' + def.label + ': ' + a + ' mot ' + b + '. '
-        + (def.lowerBetter ? 'Vem hamnar längst under sin egen normala nivå?' : 'Vem överträffar sin egen normala nivå mest?')
-        + (norms.length === 2 ? ' Normalt gör ' + norms.join(' och ') + '.' : '')
-    });
+    const d = { a, b, shadow: false, metric, kind, base, target };
+    d.text = duelText(d, draft);
+    duels.push(d);
   }
   if (shadowAlias) {
     const a = shadowAlias, kind = group[a];
     const metric = pickMetric([a], kind);
     const def = CHALLENGE_CALIBRATED[metric];
     const sa = await duelSide(a, def, draft, players, ids);
-    const norm = sa.target != null ? fmtDuel(sa.target) + ' ' + def.label + (draft[a] ? ' på ' + draft[a] : '') : 'din normala nivå';
-    duels.push({
-      a, b: null, shadow: true, metric, kind, base: { [a]: sa.base }, target: { [a]: sa.target },
-      text: 'Skuggduell i ' + def.label + ': ' + a + ' mot sin egen skugga. '
-        + (def.lowerBetter ? 'Håll dig under din normala nivå för att vinna' : 'Slå din normala nivå för att vinna')
-        + ' (normalt ' + norm + ').'
-    });
+    const d = { a, b: null, shadow: true, metric, kind, base: { [a]: sa.base }, target: { [a]: sa.target } };
+    d.text = duelText(d, draft);
+    duels.push(d);
   }
   return duels;
 }
@@ -2452,7 +2480,7 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
       + 'niva 1 = redan ganska svar (aldrig gratis), niva 2 = svar, niva 3 = nastan omojlig (en exceptionell insats som sallan hander).\n\n'
       + 'KALIBRERING (viktigt): trosklarna maste vara realistiska for DENNA SPECIFIKA matchplan, inte en generisk 40-45-minutersmatch. Om STRATEGI nedan har ett vinstvillkor som sager matchen ska vara avgjord tidigt, sank alla kumulativa mal i motsvarande grad. Matcha farm-/CS-/skademal mot hjaltens FAKTISKA roll — en utility-/nuke-hjalte ska inte fa samma CS-krav som en ren farm-carry.\n\n'
       + 'AVSLOJA ALDRIG lagets hemliga strategi, arketyp eller spelstil i utmaningstexten — texten visas for spelaren FORE matchen.\n\n'
-      + (basicOnly ? 'LAN-REGEL: BARA metrics ur menyn nedan (takt, rattvist oavsett matchlangd). NIVAERNA RAKNAR SERVERN UT (satt levels [0,0,0]); "text" = kort slagord UTAN siffror, max 6 ord. Behall ({"keep":true}) bara om nuvarande metric finns i menyn och passar den nya hjalten — servern raknar om nivaerna for den nya hjalten. ' : 'Valj EN av FYRA typer som passar den nya hjalten:')
+      + (basicOnly ? 'LAN-REGEL: BARA metrics ur menyn nedan (takt, rattvist oavsett matchlangd). NIVAERNA RAKNAR SERVERN UT (satt levels [0,0,0]); "text" = kort slagord UTAN siffror, max 6 ord. Behall ({"keep":true}) bara om nuvarande metric finns i menyn och passar den nya hjalten — servern raknar om nivaerna for den nya hjalten. Vid behall: skicka ALLTID med ett nytt slagord for den NYA hjalten, {"keep":true,"flavor":"..."} (utan siffror, max 6 ord, namn eller smeknamn ska syfta pa den nya hjalten, aldrig den gamla). ' : 'Valj EN av FYRA typer som passar den nya hjalten:')
       + '\n1) VANLIG metric — {"metric":"nyckel","op":">="/"<=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(basicOnly ? basicMetricMenu() : CHALLENGE_METRICS)
       + (basicOnly ? '' : '\n2) DECIMAL-metric: ' + JSON.stringify(CHALLENGE_FLOAT_METRICS))
       + (basicOnly ? '' : '\n3) TIMELINE vid minut "at": {"metric":"<timeline-nyckel>","at":<minut>,"op":">=","levels":[n1,n2,n3]}. Menyer: ' + JSON.stringify(CHALLENGE_TIMELINE_METRICS)
@@ -2470,15 +2498,17 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
     const jsonEnd = text.lastIndexOf('}');
     if (jsonStart === -1 || jsonEnd === -1) return;
     const parsed = JSON.parse(text.slice(jsonStart, jsonEnd + 1));
-    let lanPlayers = null;
+    let lanPlayers = null, noticeTitle = 'Ny utmaning';
     if (parsed.keep === true) {
       // Samma matt, men nivaerna galler den gamla hjalten — rakna om for den nya (LAN)
       if (!(basicOnly && CHALLENGE_CALIBRATED[oldCh.metric])) { console.log('[GSI] Utmaning behalls for', alias, '(' + newHero + ', ' + (reason || 'ban') + '):', oldCh.text); return; }
       lanPlayers = await readPlayers();
-      const kept = await finalizeLanChallenge(Object.assign({}, oldCh, { flavor: oldCh.flavor !== undefined ? oldCh.flavor : '' }), newHero, lanPlayers);
-      if (!kept || JSON.stringify(kept.levels) === JSON.stringify(oldCh.levels)) { console.log('[GSI] Utmaning behalls oforandrad for', alias); return; }
+      const newFlavor = typeof parsed.flavor === 'string' && parsed.flavor.trim() ? parsed.flavor.trim().replace(/\d+([.,]\d+)?/g, '').trim() : null;
+      const kept = await finalizeLanChallenge(Object.assign({}, oldCh, { flavor: newFlavor || (oldCh.flavor !== undefined ? oldCh.flavor : '') }), newHero, lanPlayers);
+      if (!kept || (JSON.stringify(kept.levels) === JSON.stringify(oldCh.levels) && kept.text === oldCh.text)) { console.log('[GSI] Utmaning behalls oforandrad for', alias); return; }
       Object.keys(parsed).forEach(k => delete parsed[k]);
       Object.assign(parsed, kept);
+      noticeTitle = 'Utmaning anpassad till ' + newHero;
       delete parsed.alias;
       console.log('[GSI] Utmaning behalls for', alias, 'med nya nivaer for', newHero, JSON.stringify(kept.levels));
     }
@@ -2503,7 +2533,7 @@ async function regenerateChallengeForAlias(matchId, alias, newHero, reason) {
     await writeMatches(fresh);
     const prefPlayers = await readPlayers();
     const prefPlayer = prefPlayers.find(pl => pl.name === alias);
-    if (tipsEnabled(prefPlayer, 'challengeTipsEnabled')) pushOverlay(alias, 'challenge-update', 'Ny utmaning', parsed.text);
+    if (tipsEnabled(prefPlayer, 'challengeTipsEnabled')) pushOverlay(alias, 'challenge-update', noticeTitle, parsed.text);
     console.log('[GSI] Utmaning omgenererad for', alias, '(' + newHero + '):', parsed.text);
   } catch (e) { console.error('[GSI] Kunde inte omgenerera utmaning for', alias, e.message); }
 }
@@ -3000,7 +3030,7 @@ function pushChallengeOutcomes(match, players, notified) {
     notified.add(r.alias);
     if (!tipsEnabled(players.find(pl => pl.name === r.alias), 'challengeTipsEnabled')) return;
     const verdict = r.level >= 1 ? 'Klarad: niva ' + r.level + ' av ' + r.maxLevel + '!' : 'Inte klarad den har gangen.';
-    pushOverlay(r.alias, 'challenge-result', 'Din utmaning', ch.text + '\n' + verdict + ' Du fick ' + r.actual + '.', 20000);
+    pushOverlay(r.alias, 'challenge-result', 'Din utmaning', ch.text + '\n' + verdict + ' Du fick ' + fmtDuel(r.actual) + '.', 20000);
   });
 }
 async function autoLinkMatch(matchId, odId, steamid64) {
@@ -3534,7 +3564,9 @@ async function followActualPick(steamid64, actualHero, matchId) {
     + (isBackup ? ' (planerad reserv)' : ' (eget val, inte i planen)');
   await writeMatches(matches);
   console.log('[RESERV] ' + alias + ' valde ' + actualHero + ' i stallet for ' + oldHero + (isBackup ? ' (reserv)' : ''));
-  regenerateChallengeForAlias(match.id, alias, actualHero, isBackup ? 'reserv' : 'eget').catch(e => console.error('[RESERV] Utmaning-regen fel:', e.message));
+  regenerateChallengeForAlias(match.id, alias, actualHero, isBackup ? 'reserv' : 'eget')
+    .catch(e => console.error('[RESERV] Utmaning-regen fel:', e.message))
+    .then(() => updateDuelsForHero(match.id, alias));
 }
 
 // Ersatt bannlysta/tagna hjaltar for de spelare som paverkas. Delad av bade
@@ -3618,7 +3650,9 @@ async function applyNewlyUnavailableHeroes(newlyUnavailable, matchId) {
   // samma fire-and-forget-monster som generateChallengesForMatch anvander
   // nar matchen sparas forsta gangen.
   swapped.forEach(({ alias, newHero }) => {
-    regenerateChallengeForAlias(match.id, alias, newHero, 'ban').catch(e => console.error('[GSI] Utmaning-regen fel:', e.message));
+    regenerateChallengeForAlias(match.id, alias, newHero, 'ban')
+      .catch(e => console.error('[GSI] Utmaning-regen fel:', e.message))
+      .then(() => updateDuelsForHero(match.id, alias));
   });
 }
 
