@@ -2174,7 +2174,8 @@ async function buildDuels(matches, match, aliases, players, challenges) {
     const opts = DUEL_METRICS[kind];
     const own = challenges.filter(c => who.includes(c.alias)).map(c => c.metric);
     const last = who.map(lastDuelMetric);
-    const tiers = [opts.filter(m => !own.includes(m) && !last.includes(m) && !used.includes(m)), opts.filter(m => !own.includes(m) && !last.includes(m)), opts.filter(m => !last.includes(m)), opts];
+    // Olika matt inom matchen gar fore att undvika forra duellens matt (tva deaths-dueller samma match = enformigt)
+    const tiers = [opts.filter(m => !own.includes(m) && !last.includes(m) && !used.includes(m)), opts.filter(m => !own.includes(m) && !used.includes(m)), opts.filter(m => !used.includes(m)), opts.filter(m => !own.includes(m) && !last.includes(m)), opts];
     const metric = shuffled(tiers.find(t => t.length))[0];
     used.push(metric);
     return metric;
