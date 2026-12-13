@@ -3016,10 +3016,59 @@ async function linkMatchToOpenDota(match, odMatch, openDotaMatchId, players) {
   match.openDotaMatchId = String(openDotaMatchId);
   match.matchResult = scoreResult.ourResult;
   match.matchConfidence = scoreResult.confidence;
+  await syncActualHeroes(match, odMatch, players).catch(e => console.error('[Lankning] faktiska hjaltar:', e.message));
   // Utvardera + persistera utmaningsutfallet direkt (best-effort med den data vi har)
   applyChallengeResults(match, odMatch, players);
   await applyDuelResult(match, odMatch, players).catch(e => console.error('[Duell] utvardering:', e.message));
   return scoreResult;
+}
+
+// Spelare som tog en annan hjalte an planen utan att servern fick veta det (ingen GSI, t.ex.
+// en spelare utan appen): OpenDota visar den faktiska hjalten. Uppdatera draften och rakna om
+// utmaningens nivaer (samma matt och slagord) och duellens normala niva for den faktiska
+// hjalten INNAN utfallet raknas — annars bedoms t.ex. en Luna mot en Abaddons nivaer.
+// Idempotent: redan uppdaterade spelare (via GSI eller tidigare korning) hoppas over.
+async function syncActualHeroes(match, odMatch, players) {
+  const draft = match.currentDraft || match.draft || {};
+  if (!Object.keys(draft).length) return;
+  const names = await studioHeroes();
+  const odByAccount = {};
+  (odMatch.players || []).forEach(p => { if (p.account_id != null) odByAccount[p.account_id] = p; });
+  const changed = [];
+  for (const alias of Object.keys(draft)) {
+    const row = playerAccountIds(players.find(p => p.name === alias) || {}).map(id => odByAccount[id]).find(Boolean);
+    const actual = row && names[row.hero_id];
+    if (!actual || studioNormHero(actual) === studioNormHero(draft[alias])) continue;
+    changed.push({ alias, from: draft[alias], to: actual });
+  }
+  if (!changed.length) return;
+  match.currentDraft = Object.assign({}, draft);
+  changed.forEach(c => { match.currentDraft[c.alias] = c.to; });
+  match.currentStrategy = (match.currentStrategy || match.strategy || '')
+    + '\n\n---\n### Faktiska hjältar enligt OpenDota\n' + changed.map(c => '**' + c.alias + ': ' + c.from + ' → ' + c.to + '**').join('\n');
+  for (const c of changed) {
+    const ch = Array.isArray(match.challenges) && match.challenges.find(x => x.alias === c.alias);
+    if (ch && ch.flavor !== undefined && CHALLENGE_CALIBRATED[ch.metric]) {
+      const fin = await finalizeLanChallenge(Object.assign({}, ch), c.to, players).catch(() => null);
+      if (fin && Array.isArray(fin.levels)) {
+        ch.plannedLevels = ch.plannedLevels || ch.levels;
+        Object.assign(ch, { levels: fin.levels, value: fin.levels[0], text: fin.text, calibrated: fin.calibrated || ch.calibrated, recalibratedFor: c.to });
+      }
+    }
+    console.log('[Lankning] ' + c.alias + ' spelade ' + c.to + ' (planen: ' + c.from + ') — utmaning/duell omraknade');
+  }
+  if (Array.isArray(match.duels) && match.duels.length) {
+    const ids = await heroNameToIdMap();
+    for (const d of match.duels) {
+      const who = changed.filter(c => c.alias === d.a || c.alias === d.b);
+      if (!who.length) continue;
+      for (const c of who) {
+        const s = await duelSide(c.alias, CHALLENGE_CALIBRATED[d.metric], match.currentDraft, players, ids);
+        d.target = Object.assign({}, d.target, { [c.alias]: s.target });
+      }
+      d.text = duelText(d, match.currentDraft);
+    }
+  }
 }
 
 // ── AUTOMATISK LANKNING VID MATCHSLUT (LAN: ~5 min mellan matcher) ─────────
@@ -3080,6 +3129,7 @@ async function autoLinkMatch(matchId, odId, steamid64) {
     const sr = await linkMatchToOpenDota(match, od, odId, players);
     if (!sr) { console.log('[auto-lank] Ingen kand spelare i OpenDota-matchen ' + odId + ' — lankar inte'); return; }
   } else {
+    await syncActualHeroes(match, od, players).catch(e => console.error('[Lankning] faktiska hjaltar:', e.message));
     applyChallengeResults(match, od, players); // t.ex. pub-matcher som redan bar sitt id
     await applyDuelResult(match, od, players).catch(e => console.error('[Duell] utvardering:', e.message));
   }
@@ -3141,6 +3191,7 @@ app.post('/api/matches/:id/refresh-challenges', async (req, res) => {
     if (!odRes.ok) return res.status(400).json({ error: 'OpenDota HTTP ' + odRes.status });
     const odMatch = await odRes.json();
     const players = await readPlayers();
+    await syncActualHeroes(match, odMatch, players).catch(e => console.error('[Lankning] faktiska hjaltar:', e.message));
     applyChallengeResults(match, odMatch, players);
     await applyDuelResult(match, odMatch, players).catch(e => console.error('[Duell] utvardering:', e.message));
     await writeMatches(matches);
