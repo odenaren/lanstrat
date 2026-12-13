@@ -854,6 +854,11 @@ async function generateStudioForMatch(strategyMatch, force) {
     biggest_teamfights: teamfights,
     roshan_kills: roshans,
     personal_challenges: challengeResults,
+    duel: (strategyMatch && strategyMatch.duel && strategyMatch.duelResult && strategyMatch.duelResult.matched) ? {
+      players: [strategyMatch.duel.a, strategyMatch.duel.b], stat: strategyMatch.duel.metric,
+      winner: strategyMatch.duelResult.winner || 'draw',
+      vs_own_average: { [strategyMatch.duel.a]: strategyMatch.duelResult[strategyMatch.duel.a].score, [strategyMatch.duel.b]: strategyMatch.duelResult[strategyMatch.duel.b].score }
+    } : null,
     players: players
   };
 
@@ -898,6 +903,7 @@ async function generateStudioForMatch(strategyMatch, force) {
     + 'challenge for this match, with verified results. Each challenge has three escalating levels (L1 hard, L2 harder, '
     + 'L3 nearly impossible); achieved_level says how far they got (0 = missed even L1, 3 = the near-impossible feat). '
     + 'Weave the 1-3 most interesting outcomes into the discussion — a level 3 is a huge deal, a 0 is a flop. Do NOT recite the full challenge list.'
+    + ' If duel is present: two DHS players were in a head-to-head duel — who beat their OWN usual level in that stat by the most (vs_own_average, in percentile points). A quick jab about the duel winner is welcome.'
     + '\n\nTEAMFIGHT: biggest_teamfights in MATCH DATA contains the single most decisive teamfight of the match (net_gold_swing, dhs_won, deaths, who was involved). '
     + 'If — and only if — the conversation naturally reaches that part of the match, have one voice describe what was at stake and who came out ahead. '
     + 'Do not force it in, do not invent a different fight, and never state an exact game-clock time (you don\'t have one, only an approximate minute). '
@@ -1924,6 +1930,7 @@ function buildChallengeRecord(c) {
   if (c.metric === 'item_timing') rec.item = c.item;
   if (CHALLENGE_TIMELINE_METRICS[c.metric]) rec.at = c.at;
   if (c.flavor !== undefined) { rec.flavor = c.flavor; rec.calibrated = c.calibrated || null; }
+  if (c.format) rec.format = c.format;
   return rec;
 }
 
@@ -1985,6 +1992,97 @@ function applyChallengeResults(match, odMatch, players) {
   });
   match.challengeResultsParsed = !!odMatch.version; // oparsad match -> parsade-only-metrics gar inte att mata an
   match.challengeResultsAt = new Date().toISOString();
+}
+
+// ── UTMANINGSFORMAT (LAN) ────────────────────────────────────────────────────────────
+// Koden valjer formatet, AI:n skriver bara slagord (samma princip som arketyperna):
+// - REVANSCH: missade du forra utmaningen (niva 0) kan du fa samma matt igen som revansch,
+//   med nivaer omraknade for nya hjalten. Hogst CHALLENGE_REVENGE_MAX per match, och aldrig
+//   revansch pa en revansch (annars kan samma matt fastna).
+// - DUELL: en per match, tva av vara spelare i samma matt. Rattvist oavsett hjalte och
+//   skicklighet: vinnare = den som slar sitt EGET snitt mest (percentil mot hjaltens
+//   OpenDota-kurva minus spelarens median-percentil i matchhistoriken). Paret roterar.
+const CHALLENGE_REVENGE_MAX = 2;
+const CHALLENGE_REVENGE_CHANCE = 0.6;
+const DUEL_METRICS = ['gold_per_min', 'xp_per_min', 'hero_damage_pm', 'last_hits_p10', 'kills_p10', 'assists_p10', 'deaths_p10'];
+function shuffled(arr) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+// Spelarens senaste utmaning fore denna match, med utfall: { ch, res } eller null
+function lastChallengeOutcome(matches, alias, excludeId) {
+  const prev = matches
+    .filter(m => m.id !== excludeId && Array.isArray(m.challenges) && m.challenges.some(c => c.alias === alias))
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
+  if (!prev) return null;
+  const res = (prev.challengeResults || []).find(r => r.alias === alias);
+  return { ch: prev.challenges.find(c => c.alias === alias), res };
+}
+function revengeCandidates(matches, aliases, excludeId) {
+  return shuffled(aliases.filter(a => {
+    const o = lastChallengeOutcome(matches, a, excludeId);
+    return o && o.res && o.res.matched && o.res.level === 0 && o.ch && CHALLENGE_CALIBRATED[o.ch.metric]
+      && o.ch.format !== 'revansch' && Math.random() < CHALLENGE_REVENGE_CHANCE;
+  })).slice(0, CHALLENGE_REVENGE_MAX);
+}
+async function buildRevengeChallenge(matches, alias, heroName, players, excludeId) {
+  const o = lastChallengeOutcome(matches, alias, excludeId);
+  const flavor = 'Revansch' + (o.ch.flavor ? ' — ' + o.ch.flavor : '');
+  const c = await finalizeLanChallenge({ alias, text: '', flavor, metric: o.ch.metric, levels: [0, 0, 0] }, heroName, players);
+  if (c) c.format = 'revansch';
+  return c;
+}
+async function buildDuel(matches, match, aliases, players, challenges) {
+  if (aliases.length < 2) return null;
+  // Paret som duellerat minst nyligen (aldrig = bast), slump vid lika
+  const past = matches.filter(m => m.id !== match.id && m.duel).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const pairAge = (a, b) => { const k = [a, b].sort().join('|'); const i = past.findIndex(m => [m.duel.a, m.duel.b].sort().join('|') === k); return i === -1 ? 1e9 : i; };
+  const pairs = [];
+  aliases.forEach((a, i) => aliases.slice(i + 1).forEach(b => pairs.push([a, b])));
+  const best = Math.max(...pairs.map(p => pairAge(p[0], p[1])));
+  const [a, b] = shuffled(shuffled(pairs).filter(p => pairAge(p[0], p[1]) === best)[0]);
+  const lastMetric = past[0] && past[0].duel.metric;
+  const own = challenges.filter(c => c.alias === a || c.alias === b).map(c => c.metric);
+  const metric = shuffled(DUEL_METRICS.filter(m => m !== lastMetric && !own.includes(m)))[0] || 'gold_per_min';
+  const def = CHALLENGE_CALIBRATED[metric];
+  const base = {};
+  for (const al of [a, b]) {
+    const ranks = await playerRanks(players.find(p => p.name === al), def).catch(() => []);
+    base[al] = ranks.length >= 15 ? Math.round(quantileOf(ranks, 0.5) * 1000) / 1000 : 0.5;
+  }
+  return { a, b, metric, base, text: 'Duell: ' + a + ' mot ' + b + ' — vem slår sitt eget snitt i ' + def.label + ' mest?' };
+}
+// Utvardera duellen mot OpenDota-matchen. score = percentil i matchen (mot hjaltens kurva) minus egen median.
+async function applyDuelResult(match, odMatch, players) {
+  const d = match.duel;
+  if (!d) return;
+  const def = CHALLENGE_CALIBRATED[d.metric];
+  const odByAccount = {};
+  (odMatch.players || []).forEach(p => { if (p.account_id != null) odByAccount[p.account_id] = p; });
+  const side = {};
+  for (const al of [d.a, d.b]) {
+    const pl = players.find(p => p.name === al);
+    const row = pl && playerAccountIds(pl).map(id => odByAccount[id]).find(Boolean);
+    if (!row) { match.duelResult = { matched: false }; return; }
+    const bench = await heroBench(row.hero_id);
+    const curve = bench && bench[def.bench];
+    if (!curve) { match.duelResult = { matched: false }; return; }
+    const v = rateFromRow(def, row);
+    const rk = benchRank(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), v);
+    const score = def.lowerBetter ? d.base[al] - rk : rk - d.base[al];
+    side[al] = { actual: roundRate(def, v), score: Math.round(score * 100) };
+  }
+  const diff = side[d.a].score - side[d.b].score;
+  match.duelResult = { matched: true, winner: Math.abs(diff) < 1 ? null : (diff > 0 ? d.a : d.b), [d.a]: side[d.a], [d.b]: side[d.b] };
+}
+function pushDuelOutcome(match, players, notified) {
+  const d = match.duel, r = match.duelResult;
+  if (!d || !r || !r.matched || notified.has('duel')) return;
+  notified.add('duel');
+  const def = CHALLENGE_CALIBRATED[d.metric];
+  const line = al => al + ': ' + String(r[al].actual).replace('.', ',') + ' ' + def.label + ' (' + (r[al].score >= 0 ? '+' : '') + r[al].score + ' mot eget snitt)';
+  const head = r.winner ? r.winner + ' vinner duellen!' : 'Oavgjort!';
+  [d.a, d.b].forEach(al => {
+    if (!tipsEnabled(players.find(pl => pl.name === al), 'challengeTipsEnabled')) return;
+    pushOverlay(al, 'challenge-result', 'Duell', head + '\n' + line(d.a) + '\n' + line(d.b), 20000);
+  });
 }
 
 // Be OpenDota parsa matchen (fire-and-forget) sa parsade-only-falt (wards, stuns, timeline, item-kop) blir tillgangliga.
@@ -2085,6 +2183,7 @@ async function generateChallengesForMatch(matchId) {
   }
 
   // LAN: servern satter nivaerna fran spelarens egen historik och bygger texten
+  let duel = null;
   if (basicOnly) {
     const players = await readPlayers();
     valid = (await Promise.all(valid.map(async c => {
@@ -2109,6 +2208,15 @@ async function generateChallengesForMatch(matchId) {
       }
     }
     if (!valid.length) throw new Error('Inga utmaningar kunde kalibreras');
+
+    // REVANSCH: ersatt AI:ns utmaning for de som missade forra gangen (koden valjer, se UTMANINGSFORMAT)
+    for (const a of revengeCandidates(matches, aliases, matchId)) {
+      const rv = await buildRevengeChallenge(matches, a, draft[a], players, matchId).catch(() => null);
+      if (rv) { valid = valid.filter(c => c.alias !== a).concat([rv]); console.log('[Utmaning] Revansch for ' + a + ': ' + rv.text); }
+    }
+    // DUELL: en per match
+    try { duel = await buildDuel(matches, match, aliases, players, valid); if (duel) console.log('[Utmaning] ' + duel.text); }
+    catch (e) { console.error('[Utmaning] Duell misslyckades:', e.message); }
   }
 
   // Las om binen — annan skrivning kan ha hunnit fore under AI-anropet
@@ -2116,6 +2224,7 @@ async function generateChallengesForMatch(matchId) {
   const freshMatch = fresh.find(m => m.id === matchId);
   if (!freshMatch) return;
   freshMatch.challenges = valid.map(buildChallengeRecord);
+  if (duel) freshMatch.duel = duel;
   await writeMatches(fresh);
   console.log('Utmaningar genererade for match ' + matchId + ' (' + valid.length + ' st)');
 }
@@ -2668,6 +2777,7 @@ async function linkMatchToOpenDota(match, odMatch, openDotaMatchId, players) {
   match.matchConfidence = scoreResult.confidence;
   // Utvardera + persistera utmaningsutfallet direkt (best-effort med den data vi har)
   applyChallengeResults(match, odMatch, players);
+  await applyDuelResult(match, odMatch, players).catch(e => console.error('[Duell] utvardering:', e.message));
   return scoreResult;
 }
 
@@ -2730,10 +2840,12 @@ async function autoLinkMatch(matchId, odId, steamid64) {
     if (!sr) { console.log('[auto-lank] Ingen kand spelare i OpenDota-matchen ' + odId + ' — lankar inte'); return; }
   } else {
     applyChallengeResults(match, od, players); // t.ex. pub-matcher som redan bar sitt id
+    await applyDuelResult(match, od, players).catch(e => console.error('[Duell] utvardering:', e.message));
   }
   await writeMatches(matches);
   console.log('[auto-lank] ' + matchId + ' lankad till ' + odId + ' (' + (match.matchResult || '?') + ', parsad: ' + !!od.version + ')');
   pushChallengeOutcomes(match, players, notified);
+  pushDuelOutcome(match, players, notified);
   if (od.version) return;
 
   requestOpenDotaParse(odId);
@@ -2789,6 +2901,7 @@ app.post('/api/matches/:id/refresh-challenges', async (req, res) => {
     const odMatch = await odRes.json();
     const players = await readPlayers();
     applyChallengeResults(match, odMatch, players);
+    await applyDuelResult(match, odMatch, players).catch(e => console.error('[Duell] utvardering:', e.message));
     await writeMatches(matches);
     // Fortfarande oparsad? Nudga en parse-begaran (tacker pub-matcher som lankas via GSI utan att ga via link-opendota)
     if (!odMatch.version) requestOpenDotaParse(match.openDotaMatchId);
@@ -3453,7 +3566,8 @@ app.post('/api/gsi', async (req, res) => {
             const ch = (chMatch && Array.isArray(chMatch.challenges)) ? chMatch.challenges.find(c => c.alias === alias) : null;
             if (ch) {
               if (needStart) {
-                if (tipsEnabled(prefPlayer, 'challengeTipsEnabled')) pushOverlay(alias, 'challenge-update', 'Din utmaning', ch.text);
+                const duelTxt = (chMatch.duel && (chMatch.duel.a === alias || chMatch.duel.b === alias)) ? '\n' + chMatch.duel.text : '';
+                if (tipsEnabled(prefPlayer, 'challengeTipsEnabled')) pushOverlay(alias, 'challenge-update', 'Din utmaning', ch.text + duelTxt);
                 gsiRemindedChallenges.add(startKey);
                 console.log('[GSI] Utmaning (start):', alias, '->', ch.text);
               } else if (needMid) {

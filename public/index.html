@@ -3395,7 +3395,7 @@ async function loadOpenDotaStats(m) {
       + '<div style="font-family:Rajdhani,sans-serif;font-size:12px;font-weight:700;text-transform:uppercase;color:#9b59b6;margin-bottom:10px">🎯 Utmaningsutfall</div>';
     m.challenges.forEach(function(ch){
       var row = matched.find(function(r){ return r.alias === ch.alias; });
-      var line = '<strong style="color:var(--gold)">' + escCh(ch.alias) + '</strong> — ' + escCh(ch.text);
+      var line = '<strong style="color:var(--gold)">' + escCh(ch.alias) + '</strong>' + (ch.format==='revansch' ? ' <span style="background:#e0a030;color:#111;border-radius:3px;padding:0 5px;font-size:11px">REVANSCH</span>' : '') + ' — ' + escCh(ch.text);
       if(challengeNeedsParse(ch) && !(od && od.version)) {
         // Parsad-only-metric men matchen ar inte parsad an — kan inte matas, visa vantelage i stallet for falskt "missad"
         line += ' &nbsp;<span style="color:#e0a030;font-size:12px">⏳ väntar på att OpenDota parsar matchen</span>';
@@ -3412,6 +3412,15 @@ async function loadOpenDotaStats(m) {
       }
       html += '<div style="font-size:13px;padding:3px 0">' + line + '</div>';
     });
+    // Duell (servern utvarderar vid lankning: vem slog sitt eget snitt mest)
+    if(m.duel){
+      var dr = m.duelResult, dl = '<strong style="color:#e0a030">⚔ ' + escCh(m.duel.text) + '</strong>';
+      if(dr && dr.matched){
+        dl += ' &nbsp;<span style="font-weight:700;color:#e0a030">' + (dr.winner ? escCh(dr.winner) + ' vann' : 'Oavgjort') + '</span>'
+          + ' <span style="color:var(--text-dim);font-size:12px">(' + [m.duel.a, m.duel.b].map(function(a){ return escCh(a) + ' ' + String(dr[a].actual).replace('.', ',') + ', ' + (dr[a].score>=0?'+':'') + dr[a].score + ' mot snitt'; }).join(' · ') + ')</span>';
+      } else dl += ' &nbsp;<span style="color:var(--text-dim);font-size:12px">avgörs när matchen länkats</span>';
+      html += '<div style="font-size:13px;padding:6px 0 0">' + dl + '</div>';
+    }
     html += '</div>';
     // Persistera utfallet (Sasong-vyns statistik laser challengeResults; detaljvyn visar redan live har).
     // Oparsad match -> anropet nudgar aven en parse-begaran mot OpenDota. Parsad men osparad snapshot -> kommer ikapp.

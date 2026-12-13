@@ -395,6 +395,11 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
     biggest_teamfights: teamfights,
     roshan_kills: roshans,
     personal_challenges: challengeResults,
+    duel: (strategyMatch && strategyMatch.duel && strategyMatch.duelResult && strategyMatch.duelResult.matched) ? {
+      players: [strategyMatch.duel.a, strategyMatch.duel.b], stat: strategyMatch.duel.metric,
+      winner: strategyMatch.duelResult.winner || 'draw',
+      vs_own_average: { [strategyMatch.duel.a]: strategyMatch.duelResult[strategyMatch.duel.a].score, [strategyMatch.duel.b]: strategyMatch.duelResult[strategyMatch.duel.b].score }
+    } : null,
     players: players
   };
 
@@ -440,6 +445,7 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
     + 'challenge for this match, with verified results. Each challenge has three escalating levels (L1 hard, L2 harder, '
     + 'L3 nearly impossible); achieved_level says how far they got (0 = missed even L1, 3 = the near-impossible feat). '
     + 'Weave the 1-3 most interesting outcomes into the discussion — a level 3 is a huge deal, a 0 is a flop. Do NOT recite the full challenge list.'
+    + ' If duel is present: two DHS players were in a head-to-head duel — who beat their OWN usual level in that stat by the most (vs_own_average, in percentile points). A quick jab about the duel winner is welcome.'
     + '\n\nTEAMFIGHT: biggest_teamfights in MATCH DATA contains the single most decisive teamfight of the match (net_gold_swing, dhs_won, deaths, who was involved). '
     + 'If — and only if — the conversation naturally reaches that part of the match, have one voice describe what was at stake and who came out ahead. '
     + 'Do not force it in, do not invent a different fight, and never state an exact game-clock time (you don\'t have one, only an approximate minute). '

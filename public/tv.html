@@ -72,6 +72,8 @@ html,body{width:100%;height:100%;background:var(--bg);color:var(--text);font-fam
 #challenge-screen .ch-title{font-size:clamp(28px,4vw,52px);font-weight:700;color:#9b59b6;text-transform:uppercase;letter-spacing:.12em;text-shadow:0 0 40px rgba(155,89,182,.4);}
 #challenge-cards{display:flex;flex-wrap:wrap;gap:18px;justify-content:center;max-width:1300px;}
 .ch-card{width:min(380px,42vw);padding:18px 22px;border:1px solid #8e44ad66;border-radius:10px;background:rgba(155,89,182,.07);opacity:0;transform:translateY(30px);}
+.ch-card.ch-duel{border-color:#e0a030aa;background:rgba(224,160,48,.08);}
+.ch-tag{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:4px;font-size:.7em;letter-spacing:.08em;background:#e0a030;color:#111;vertical-align:middle;}
 .ch-card.shown{transition:opacity .4s ease,transform .4s ease;opacity:1;transform:translateY(0);}
 .ch-player{font-size:20px;font-weight:700;color:var(--gold);text-transform:uppercase;letter-spacing:.06em;}
 .ch-hero{font-size:12px;color:var(--text-dim);letter-spacing:.1em;text-transform:uppercase;margin-top:2px;}
@@ -648,6 +650,7 @@ function show(id) {
 
 function wait(ms) { return new Promise(function(r){ setTimeout(r, ms); }); }
 var CH_METRIC_LABELS_TV = {
+  hero_damage_pm:'hjälteskada/min', last_hits_p10:'last hits/10 min', denies_p10:'denies/10 min', kills_p10:'kills/10 min', assists_p10:'assists/10 min', deaths_p10:'deaths/10 min',
   kills:'kills', hero_kills:'hjältekills', deaths:'dödsfall', assists:'assists', last_hits:'last hits', denies:'denies',
   gold_per_min:'GPM', xp_per_min:'XPM', net_worth:'nätvärde', gold_spent:'spenderat guld', neutral_kills:'djungelkills',
   ancient_kills:'ancient-kills', level:'nivå', hero_damage:'hjälteskada', tower_damage:'tornskada', hero_healing:'healing',
@@ -678,6 +681,7 @@ function chLevelLineTv(ch){
     return (CH_ITEM_NAMES_TV[ch.item] || ch.item) + ' — ' + lv.map(function(v,i){ return 'Nivå '+(i+1)+': innan '+v+' min'; }).join('   ·   ');
   }
   var pre = ch.op === '<=' ? 'max ' : '';
+  lv = lv.map(function(v){ return String(v).replace('.', ','); });
   var unit = ch.metric === 'teamfight_participation' ? '%' : '';
   var ctx = CH_TIMELINE_TV[ch.metric] ? (chMetricLabelTv(ch.metric)+' @ min '+ch.at) : chMetricLabelTv(ch.metric);
   return lv.map(function(v,i){ return 'Nivå '+(i+1)+': '+pre+v+unit; }).join('   ·   ') + ' ' + ctx;
@@ -959,6 +963,7 @@ async function runReveal(matchId, gameNumber) {
         var card = document.createElement('div');
         card.className = 'ch-card';
         var pl = document.createElement('div'); pl.className = 'ch-player'; pl.textContent = ch.alias;
+        if(ch.format === 'revansch'){ var tg = document.createElement('span'); tg.className = 'ch-tag'; tg.textContent = 'REVANSCH'; pl.appendChild(tg); }
         var he = document.createElement('div'); he.className = 'ch-hero'; he.textContent = draft[ch.alias] || '';
         var tx = document.createElement('div'); tx.className = 'ch-text'; tx.textContent = ch.text;
         card.appendChild(pl); card.appendChild(he); card.appendChild(tx);
@@ -971,6 +976,15 @@ async function runReveal(matchId, gameNumber) {
         chCards.appendChild(card);
         return card;
       });
+      // Duell: ett eget kort sist
+      if(mFresh.duel){
+        var dc = document.createElement('div'); dc.className = 'ch-card ch-duel';
+        var dp = document.createElement('div'); dp.className = 'ch-player'; dp.textContent = mFresh.duel.a + '  vs  ' + mFresh.duel.b;
+        var dtg = document.createElement('span'); dtg.className = 'ch-tag'; dtg.textContent = 'DUELL'; dp.appendChild(dtg);
+        var dt = document.createElement('div'); dt.className = 'ch-text'; dt.textContent = 'Vem slår sitt eget snitt i ' + chMetricLabelTv(mFresh.duel.metric) + ' mest?';
+        dc.appendChild(dp); dc.appendChild(dt);
+        chCards.appendChild(dc); cardEls.push(dc);
+      }
       show('challenge-screen');
       await wait(600);
       for(var ci = 0; ci < cardEls.length; ci++) {
