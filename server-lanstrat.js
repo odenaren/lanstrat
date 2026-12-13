@@ -856,11 +856,21 @@ async function generateStudioForMatch(strategyMatch, force) {
     personal_challenges: challengeResults,
     match_awards: (strategyMatch && strategyMatch.gsiAwards && strategyMatch.gsiAwards.awards && strategyMatch.gsiAwards.awards.length)
       ? strategyMatch.gsiAwards.awards.map(a => ({ award: a.title, player: a.alias, detail: a.text })) : null,
-    duel: (strategyMatch && strategyMatch.duel && strategyMatch.duelResult && strategyMatch.duelResult.matched) ? {
-      players: [strategyMatch.duel.a, strategyMatch.duel.b], stat: strategyMatch.duel.metric,
-      winner: strategyMatch.duelResult.winner || 'draw',
-      vs_own_average: { [strategyMatch.duel.a]: strategyMatch.duelResult[strategyMatch.duel.a].score, [strategyMatch.duel.b]: strategyMatch.duelResult[strategyMatch.duel.b].score }
-    } : null,
+    // Dueller (alla spelare sedan 2026-12-13, skuggduell = mot sin egen normala niva). Aldre matcher: duel/duelResult.
+    duels: (() => {
+      if (!strategyMatch) return null;
+      const ds = Array.isArray(strategyMatch.duels) ? strategyMatch.duels : (strategyMatch.duel ? [strategyMatch.duel] : []);
+      const rs = Array.isArray(strategyMatch.duelResults) ? strategyMatch.duelResults : (strategyMatch.duelResult ? [strategyMatch.duelResult] : []);
+      const out = ds.map((d, i) => ({ d, r: rs[i] })).filter(x => x.r && x.r.matched).map(({ d, r }) => {
+        const who = [d.a, d.b].filter(Boolean);
+        return {
+          type: d.shadow ? 'shadow duel (vs own usual level)' : 'head-to-head', players: who, stat: d.metric,
+          winner: d.shadow ? (r.winner ? d.a : 'the shadow') : (r.winner || 'draw'),
+          vs_own_average: Object.fromEntries(who.map(al => [al, r[al].score]))
+        };
+      });
+      return out.length ? out : null;
+    })(),
     players: players
   };
 
@@ -905,7 +915,7 @@ async function generateStudioForMatch(strategyMatch, force) {
     + 'challenge for this match, with verified results. Each challenge has three escalating levels (L1 hard, L2 harder, '
     + 'L3 nearly impossible); achieved_level says how far they got (0 = missed even L1, 3 = the near-impossible feat). '
     + 'Weave the 1-3 most interesting outcomes into the discussion — a level 3 is a huge deal, a 0 is a flop. Do NOT recite the full challenge list.'
-    + ' If duel is present: two DHS players were in a head-to-head duel — who beat their OWN usual level in that stat by the most (vs_own_average, in percentile points). A quick jab about the duel winner is welcome.'
+    + ' If duels is present: every DHS player was in a duel. Head-to-head = two DHS players, the winner is whoever beat their OWN usual level in that stat by the most (vs_own_average, in percentile points). Shadow duel = one player against their own usual level (won if vs_own_average > 0). Pick at most one or two duels worth a quick jab — do not list them all.'
     + ' If match_awards is present: fun live-tracked awards for the DHS players (e.g. most distance run, most time dead, most gold left unspent). Pick at most one or two that fit the story — they are jokes and colour, not analysis.'
     + '\n\nTEAMFIGHT: biggest_teamfights in MATCH DATA contains the single most decisive teamfight of the match (net_gold_swing, dhs_won, deaths, who was involved). '
     + 'If — and only if — the conversation naturally reaches that part of the match, have one voice describe what was at stake and who came out ahead. '
@@ -2103,88 +2113,161 @@ async function buildRevengeChallenge(matches, alias, heroName, players, excludeI
   if (c) c.format = 'revansch';
   return c;
 }
-async function buildDuel(matches, match, aliases, players, challenges) {
-  if (aliases.length < 2) return null;
+// ── DUELLER FOR ALLA (2026-12-13) ─────────────────────────────────────────────────────
+// Alla spelare i matchen paras ihop. Blir nagon over (udda antal) far hen en SKUGGDUELL:
+// mot sin egen normala niva (vinner om hen slar den). Bada mats mot egen median-percentil
+// pa hjaltens kurva, sa en vanlig duell ar ~50/50 och en skuggduell ocksa ~50 % -> alla
+// har samma chans till duellpoang (poangen raknas utanfor appen, se Nu-sidans poangunderlag).
+// Lagras som match.duels = [{a, b|null, shadow, metric, kind, base, target, text}] och
+// match.duelResults (samma ordning). Aldre matcher har match.duel/duelResult (en duell).
+function matchDuels(m) { return Array.isArray(m && m.duels) ? m.duels : (m && m.duel ? [m.duel] : []); }
+function matchDuelResults(m) { return Array.isArray(m && m.duelResults) ? m.duelResults : (m && m.duelResult ? [m.duelResult] : []); }
+const fmtDuel = v => String(v).replace('.', ',');
+// Eget mal = spelarens median-percentil, oversatt till hjalten hen spelar (konkret siffra)
+async function duelSide(al, def, draft, players, ids) {
+  const ranks = await playerRanks(players.find(p => p.name === al), def).catch(() => []);
+  const base = ranks.length >= 15 ? Math.round(quantileOf(ranks, 0.5) * 1000) / 1000 : 0.5;
+  const bench = await heroBench(ids[String(draft[al] || '').toLowerCase()]);
+  const curve = bench && bench[def.bench];
+  const target = curve ? roundRate(def, benchValueAt(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), base)) : null;
+  return { base, target };
+}
+// Alla satt att para ihop en jamn lista (n <= 8 -> max 105 satt)
+function allPairings(list) {
+  if (!list.length) return [[]];
+  const [first, ...rest] = list, out = [];
+  rest.forEach((p, i) => {
+    const remaining = rest.slice(0, i).concat(rest.slice(i + 1));
+    allPairings(remaining).forEach(sub => out.push([[first, p]].concat(sub)));
+  });
+  return out;
+}
+async function buildDuels(matches, match, aliases, players, challenges) {
+  if (!aliases.length) return [];
   const draft = match.currentDraft || match.draft || {};
   const group = {};
   for (const a of aliases) group[a] = await duelGroup(challenges.find(c => c.alias === a), draft[a]);
-  // Paret som duellerat minst nyligen (aldrig = bast); vid lika vinner par med samma sorts roll
-  const past = matches.filter(m => m.id !== match.id && m.duel).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  const pairAge = (a, b) => { const k = [a, b].sort().join('|'); const i = past.findIndex(m => [m.duel.a, m.duel.b].sort().join('|') === k); return i === -1 ? 1e9 : i; };
-  const pairs = [];
-  aliases.forEach((a, i) => aliases.slice(i + 1).forEach(b => pairs.push([a, b])));
-  const rank = p => pairAge(p[0], p[1]) * 10 + (group[p[0]] === group[p[1]] ? 1 : 0);
-  const best = Math.max(...pairs.map(rank));
-  const [a, b] = shuffled(shuffled(pairs).filter(p => rank(p) === best)[0]);
-  const kind = group[a] === group[b] ? group[a] : 'mixed';
-  const lastMetric = past[0] && past[0].duel.metric;
-  const own = challenges.filter(c => c.alias === a || c.alias === b).map(c => c.metric);
-  const opts = DUEL_METRICS[kind];
-  const metric = shuffled(opts.filter(m => m !== lastMetric && !own.includes(m)))[0] || shuffled(opts.filter(m => m !== lastMetric))[0] || opts[0];
-  const def = CHALLENGE_CALIBRATED[metric];
-  // Eget mal = spelarens median-percentil, oversatt till hjalten hen spelar (konkret siffra pa TV:n)
-  const ids = await heroNameToIdMap();
-  const base = {}, target = {};
-  for (const al of [a, b]) {
-    const ranks = await playerRanks(players.find(p => p.name === al), def).catch(() => []);
-    base[al] = ranks.length >= 15 ? Math.round(quantileOf(ranks, 0.5) * 1000) / 1000 : 0.5;
-    const bench = await heroBench(ids[String(draft[al] || '').toLowerCase()]);
-    const curve = bench && bench[def.bench];
-    target[al] = curve ? roundRate(def, benchValueAt(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), base[al])) : null;
+  const past = matches.filter(m => m.id !== match.id && matchDuels(m).length).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  // Hur manga matcher sedan paret mottes / spelaren hade skuggduell (aldrig = 1e9)
+  const pairAge = (a, b) => { const k = [a, b].sort().join('|'); const i = past.findIndex(m => matchDuels(m).some(d => d.b && [d.a, d.b].sort().join('|') === k)); return i === -1 ? 1e9 : i; };
+  const shadowAge = a => { const i = past.findIndex(m => matchDuels(m).some(d => d.shadow && d.a === a)); return i === -1 ? 1e9 : i; };
+  // Skugga: den som hade skuggduell for langst sedan (slumpvis vid lika)
+  let pool = shuffled(aliases), shadowAlias = null;
+  if (pool.length % 2 === 1) {
+    const best = Math.max(...pool.map(shadowAge));
+    shadowAlias = pool.find(a => shadowAge(a) === best);
+    pool = pool.filter(a => a !== shadowAlias);
   }
-  const fmt = v => String(v).replace('.', ',');
-  const norms = [a, b].filter(al => target[al] != null).map(al => al + ' ' + fmt(target[al]) + (draft[al] ? ' på ' + draft[al] : ''));
-  return {
-    a, b, metric, kind, base, target,
-    text: 'Duell i ' + def.label + ': ' + a + ' mot ' + b + '. '
-      + (def.lowerBetter ? 'Vem hamnar längst under sin egen normala nivå?' : 'Vem överträffar sin egen normala nivå mest?')
-      + (norms.length === 2 ? ' Normalt gör ' + norms.join(' och ') + '.' : '')
+  // Parning: maximera det "farskaste" paret (minsta pairAge), sedan summan, sedan samma roll
+  let pairs = [];
+  if (pool.length) {
+    const score = pr => [Math.min(...pr.map(p => pairAge(p[0], p[1]))), pr.reduce((s, p) => s + Math.min(pairAge(p[0], p[1]), 1000), 0), pr.filter(p => group[p[0]] === group[p[1]]).length];
+    const better = (x, y) => { for (let i = 0; i < x.length; i++) { if (x[i] !== y[i]) return x[i] > y[i]; } return false; };
+    let bestP = null, bestS = null;
+    shuffled(allPairings(pool)).forEach(pr => { const s = score(pr); if (!bestP || better(s, bestS)) { bestP = pr; bestS = s; } });
+    pairs = bestP.map(p => shuffled(p));
+  }
+  // Matt: inte nagon av spelarnas egna utmaningsmatt, inte deras senaste duellmatt, och helst olika mellan duellerna
+  const lastDuelMetric = a => { const m = past.find(m => matchDuels(m).some(d => d.a === a || d.b === a)); const d = m && matchDuels(m).find(d => d.a === a || d.b === a); return d ? d.metric : null; };
+  const used = [];
+  const pickMetric = (who, kind) => {
+    const opts = DUEL_METRICS[kind];
+    const own = challenges.filter(c => who.includes(c.alias)).map(c => c.metric);
+    const last = who.map(lastDuelMetric);
+    const tiers = [opts.filter(m => !own.includes(m) && !last.includes(m) && !used.includes(m)), opts.filter(m => !own.includes(m) && !last.includes(m)), opts.filter(m => !last.includes(m)), opts];
+    const metric = shuffled(tiers.find(t => t.length))[0];
+    used.push(metric);
+    return metric;
   };
+  const ids = await heroNameToIdMap();
+  const duels = [];
+  for (const [a, b] of pairs) {
+    const kind = group[a] === group[b] ? group[a] : 'mixed';
+    const metric = pickMetric([a, b], kind);
+    const def = CHALLENGE_CALIBRATED[metric];
+    const sa = await duelSide(a, def, draft, players, ids), sb = await duelSide(b, def, draft, players, ids);
+    const base = { [a]: sa.base, [b]: sb.base }, target = { [a]: sa.target, [b]: sb.target };
+    const norms = [a, b].filter(al => target[al] != null).map(al => al + ' ' + fmtDuel(target[al]) + (draft[al] ? ' på ' + draft[al] : ''));
+    duels.push({
+      a, b, shadow: false, metric, kind, base, target,
+      text: 'Duell i ' + def.label + ': ' + a + ' mot ' + b + '. '
+        + (def.lowerBetter ? 'Vem hamnar längst under sin egen normala nivå?' : 'Vem överträffar sin egen normala nivå mest?')
+        + (norms.length === 2 ? ' Normalt gör ' + norms.join(' och ') + '.' : '')
+    });
+  }
+  if (shadowAlias) {
+    const a = shadowAlias, kind = group[a];
+    const metric = pickMetric([a], kind);
+    const def = CHALLENGE_CALIBRATED[metric];
+    const sa = await duelSide(a, def, draft, players, ids);
+    const norm = sa.target != null ? fmtDuel(sa.target) + ' ' + def.label + (draft[a] ? ' på ' + draft[a] : '') : 'din normala nivå';
+    duels.push({
+      a, b: null, shadow: true, metric, kind, base: { [a]: sa.base }, target: { [a]: sa.target },
+      text: 'Skuggduell i ' + def.label + ': ' + a + ' mot sin egen skugga. '
+        + (def.lowerBetter ? 'Håll dig under din normala nivå för att vinna' : 'Slå din normala nivå för att vinna')
+        + ' (normalt ' + norm + ').'
+    });
+  }
+  return duels;
 }
-// Lage i duellen fran en spelares GSI-varden (rad-format som OpenDota sa samma raknefunktion funkar)
-async function duelScoreLive(d, alias, s) {
+// En sida i duellen ur rad-varden (OpenDota-rad eller GSI-varden i samma format)
+async function duelSideScore(d, alias, heroId, row) {
   const def = CHALLENGE_CALIBRATED[d.metric];
-  const bench = await heroBench(s.heroId);
+  const bench = await heroBench(heroId);
   const curve = bench && bench[def.bench];
-  if (!curve || !(s.clock > 120)) return null;
-  const row = { duration: s.clock, kills: s.kills, deaths: s.deaths, assists: s.assists, last_hits: s.last_hits, denies: s.denies, gold_per_min: s.gpm, xp_per_min: s.xpm };
+  if (!curve) return null;
   const v = rateFromRow(def, row);
   const rk = benchRank(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), v);
   return { actual: roundRate(def, v), score: Math.round((def.lowerBetter ? d.base[alias] - rk : rk - d.base[alias]) * 100) };
 }
-// Utvardera duellen mot OpenDota-matchen. score = percentil i matchen (mot hjaltens kurva) minus egen median.
+// Lage i en duell fran en spelares GSI-varden
+async function duelScoreLive(d, alias, s) {
+  if (!s || !(s.clock > 120)) return null;
+  const row = { duration: s.clock, kills: s.kills, deaths: s.deaths, assists: s.assists, last_hits: s.last_hits, denies: s.denies, gold_per_min: s.gpm, xp_per_min: s.xpm };
+  return duelSideScore(d, alias, s.heroId, row);
+}
+// Vinnare: vanlig duell = storst score (|diff| < 1 = oavgjort). Skugga: score > 0 = slog sin normala niva.
+function duelWinner(d, side) {
+  if (d.shadow) return side[d.a].score > 0 ? d.a : null;
+  const diff = side[d.a].score - side[d.b].score;
+  return Math.abs(diff) < 1 ? null : (diff > 0 ? d.a : d.b);
+}
+// Utvardera alla dueller mot OpenDota-matchen. score = percentil i matchen (mot hjaltens kurva) minus egen median.
 async function applyDuelResult(match, odMatch, players) {
-  const d = match.duel;
-  if (!d) return;
-  const def = CHALLENGE_CALIBRATED[d.metric];
+  const duels = matchDuels(match);
+  if (!duels.length) return;
   const odByAccount = {};
   (odMatch.players || []).forEach(p => { if (p.account_id != null) odByAccount[p.account_id] = p; });
-  const side = {};
-  for (const al of [d.a, d.b]) {
-    const pl = players.find(p => p.name === al);
-    const row = pl && playerAccountIds(pl).map(id => odByAccount[id]).find(Boolean);
-    if (!row) { match.duelResult = { matched: false }; return; }
-    const bench = await heroBench(row.hero_id);
-    const curve = bench && bench[def.bench];
-    if (!curve) { match.duelResult = { matched: false }; return; }
-    const v = rateFromRow(def, row);
-    const rk = benchRank(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), v);
-    const score = def.lowerBetter ? d.base[al] - rk : rk - d.base[al];
-    side[al] = { actual: roundRate(def, v), score: Math.round(score * 100) };
+  const results = [];
+  for (const d of duels) {
+    const side = {};
+    let ok = true;
+    for (const al of [d.a, d.b].filter(Boolean)) {
+      const pl = players.find(p => p.name === al);
+      const row = pl && playerAccountIds(pl).map(id => odByAccount[id]).find(Boolean);
+      const sc = row ? await duelSideScore(d, al, row.hero_id, row) : null;
+      if (!sc) { ok = false; break; }
+      side[al] = sc;
+    }
+    results.push(ok ? Object.assign({ matched: true, shadow: !!d.shadow, winner: duelWinner(d, side) }, side) : { matched: false, shadow: !!d.shadow });
   }
-  const diff = side[d.a].score - side[d.b].score;
-  match.duelResult = { matched: true, winner: Math.abs(diff) < 1 ? null : (diff > 0 ? d.a : d.b), [d.a]: side[d.a], [d.b]: side[d.b] };
+  if (Array.isArray(match.duels)) match.duelResults = results;
+  else match.duelResult = results[0];
 }
 function pushDuelOutcome(match, players, notified) {
-  const d = match.duel, r = match.duelResult;
-  if (!d || !r || !r.matched || notified.has('duel')) return;
-  notified.add('duel');
-  const def = CHALLENGE_CALIBRATED[d.metric];
-  const line = al => al + ': ' + String(r[al].actual).replace('.', ',') + ' ' + def.label + (d.target && d.target[al] != null ? ' (normalt ' + String(d.target[al]).replace('.', ',') + ')' : '');
-  const head = r.winner ? r.winner + ' vinner duellen!' : 'Oavgjort!';
-  [d.a, d.b].forEach(al => {
-    if (!tipsEnabled(players.find(pl => pl.name === al), 'challengeTipsEnabled')) return;
-    pushOverlay(al, 'challenge-result', 'Duell', head + '\n' + line(d.a) + '\n' + line(d.b), 20000);
+  const duels = matchDuels(match), results = matchDuelResults(match);
+  duels.forEach((d, i) => {
+    const r = results[i], key = 'duel' + i;
+    if (!r || !r.matched || notified.has(key)) return;
+    notified.add(key);
+    const def = CHALLENGE_CALIBRATED[d.metric];
+    const line = al => al + ': ' + fmtDuel(r[al].actual) + ' ' + def.label + (d.target && d.target[al] != null ? ' (normalt ' + fmtDuel(d.target[al]) + ')' : '');
+    const head = d.shadow ? (r.winner ? d.a + ' slog sin skugga!' : 'Skuggan vann den här gången.') : (r.winner ? r.winner + ' vinner duellen!' : 'Oavgjort!');
+    const body = head + '\n' + [d.a, d.b].filter(Boolean).map(line).join('\n');
+    [d.a, d.b].filter(Boolean).forEach(al => {
+      if (!tipsEnabled(players.find(pl => pl.name === al), 'challengeTipsEnabled')) return;
+      pushOverlay(al, 'challenge-result', d.shadow ? 'Skuggduell' : 'Duell', body, 20000);
+    });
   });
 }
 
@@ -2287,7 +2370,7 @@ async function generateChallengesForMatch(matchId) {
   }
 
   // LAN: servern satter nivaerna fran spelarens egen historik och bygger texten
-  let duel = null;
+  let duels = [];
   if (basicOnly) {
     const players = await readPlayers();
     valid = (await Promise.all(valid.map(async c => {
@@ -2318,9 +2401,9 @@ async function generateChallengesForMatch(matchId) {
       const rv = await buildRevengeChallenge(matches, a, draft[a], players, matchId).catch(() => null);
       if (rv) { valid = valid.filter(c => c.alias !== a).concat([rv]); console.log('[Utmaning] Revansch for ' + a + ': ' + rv.text); }
     }
-    // DUELL: en per match
-    try { duel = await buildDuel(matches, match, aliases, players, valid); if (duel) console.log('[Utmaning] ' + duel.text); }
-    catch (e) { console.error('[Utmaning] Duell misslyckades:', e.message); }
+    // DUELLER: alla spelare, udda antal -> en skuggduell (se DUELLER FOR ALLA)
+    try { duels = await buildDuels(matches, match, aliases, players, valid); duels.forEach(d => console.log('[Utmaning] ' + d.text)); }
+    catch (e) { console.error('[Utmaning] Dueller misslyckades:', e.message); }
   }
 
   // Las om binen — annan skrivning kan ha hunnit fore under AI-anropet
@@ -2328,7 +2411,7 @@ async function generateChallengesForMatch(matchId) {
   const freshMatch = fresh.find(m => m.id === matchId);
   if (!freshMatch) return;
   freshMatch.challenges = valid.map(buildChallengeRecord);
-  if (duel) freshMatch.duel = duel;
+  if (duels.length) freshMatch.duels = duels;
   await writeMatches(fresh);
   console.log('Utmaningar genererade for match ' + matchId + ' (' + valid.length + ' st)');
 }
@@ -3794,25 +3877,28 @@ app.post('/api/gsi', async (req, res) => {
               last_hits: body.player.last_hits || 0, denies: body.player.denies || 0, gpm: body.player.gpm || 0, xpm: body.player.xpm || 0 };
           }
           const cp = DUEL_CHECKPOINTS_MIN.filter(c => clockMin >= c).pop();
-          if (cp && !gsiDuelReported.has(liveId + '|' + cp)) {
+          if (cp) {
             const dMatch = (await readMatches()).find(m => m.id === liveId);
-            const d = dMatch && dMatch.duel;
-            if (d && (alias === d.a || alias === d.b)) {
-              const sa = gsiDuelStats[d.a], sb = gsiDuelStats[d.b];
+            const myDuels = matchDuels(dMatch).map((d, i) => ({ d, i })).filter(x => x.d.a === alias || x.d.b === alias);
+            for (const { d, i } of myDuels) {
+              const key = liveId + '|' + cp + '|' + i;
+              if (gsiDuelReported.has(key)) continue;
+              const who = [d.a, d.b].filter(Boolean);
               const fresh = s => s && Date.now() - s.at < 90000;
-              if (fresh(sa) && fresh(sb)) {
-                gsiDuelReported.add(liveId + '|' + cp);
-                const ra = await duelScoreLive(d, d.a, sa), rb = await duelScoreLive(d, d.b, sb);
-                if (ra && rb) {
-                  const def = CHALLENGE_CALIBRATED[d.metric];
-                  const ln = (al, r) => al + ' ' + String(r.actual).replace('.', ',') + (d.target && d.target[al] != null ? ' (normalt ' + String(d.target[al]).replace('.', ',') + ')' : '');
-                  const lead = Math.abs(ra.score - rb.score) < 1 ? 'Dött lopp!' : ((ra.score > rb.score ? d.a : d.b) + ' leder!');
-                  const body2 = lead + '\n' + ln(d.a, ra) + '\n' + ln(d.b, rb);
-                  const allP = await readPlayers();
-                  [d.a, d.b].forEach(al => { if (tipsEnabled(allP.find(x => x.name === al), 'challengeTipsEnabled')) pushOverlay(al, 'challenge-reminder', 'Duell, minut ' + cp + ' — ' + def.label, body2, 15000); });
-                  console.log('[GSI] Duell-lage min ' + cp + ': ' + body2.replace(/\n/g, ' | '));
-                }
-              }
+              if (!who.every(al => fresh(gsiDuelStats[al]))) continue;
+              const r = {};
+              for (const al of who) r[al] = await duelScoreLive(d, al, gsiDuelStats[al]);
+              if (!who.every(al => r[al])) continue;
+              gsiDuelReported.add(key);
+              const def = CHALLENGE_CALIBRATED[d.metric];
+              const ln = al => al + ' ' + fmtDuel(r[al].actual) + (d.target && d.target[al] != null ? ' (normalt ' + fmtDuel(d.target[al]) + ')' : '');
+              const lead = d.shadow
+                ? (r[d.a].score > 0 ? 'Du slår din skugga just nu!' : 'Skuggan leder — än finns tid.')
+                : (Math.abs(r[d.a].score - r[d.b].score) < 1 ? 'Dött lopp!' : ((r[d.a].score > r[d.b].score ? d.a : d.b) + ' leder!'));
+              const body2 = lead + '\n' + who.map(ln).join('\n');
+              const allP = await readPlayers();
+              who.forEach(al => { if (tipsEnabled(allP.find(x => x.name === al), 'challengeTipsEnabled')) pushOverlay(al, 'challenge-reminder', (d.shadow ? 'Skuggduell' : 'Duell') + ', minut ' + cp + ' — ' + def.label, body2, 15000); });
+              console.log('[GSI] Duell-lage min ' + cp + ': ' + body2.replace(/\n/g, ' | '));
             }
           }
           const startKey = liveId + '|' + alias + '|start';
@@ -3825,7 +3911,7 @@ app.post('/api/gsi', async (req, res) => {
             const ch = (chMatch && Array.isArray(chMatch.challenges)) ? chMatch.challenges.find(c => c.alias === alias) : null;
             if (ch) {
               if (needStart) {
-                const duelTxt = (chMatch.duel && (chMatch.duel.a === alias || chMatch.duel.b === alias)) ? '\n' + chMatch.duel.text : '';
+                const duelTxt = matchDuels(chMatch).filter(d => d.a === alias || d.b === alias).map(d => '\n' + d.text).join('');
                 if (tipsEnabled(prefPlayer, 'challengeTipsEnabled')) pushOverlay(alias, 'challenge-update', 'Din utmaning', ch.text + duelTxt);
                 gsiRemindedChallenges.add(startKey);
                 console.log('[GSI] Utmaning (start):', alias, '->', ch.text);

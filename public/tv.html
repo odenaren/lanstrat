@@ -976,23 +976,25 @@ async function runReveal(matchId, gameNumber) {
         chCards.appendChild(card);
         return card;
       });
-      // Duell: ett eget kort sist
-      if(mFresh.duel){
+      // Dueller: ett kort per duell sist (match.duels sedan 2026-12-13, aldre matcher match.duel)
+      var tvDuels = Array.isArray(mFresh.duels) ? mFresh.duels : (mFresh.duel ? [mFresh.duel] : []);
+      tvDuels.forEach(function(d){
         var dc = document.createElement('div'); dc.className = 'ch-card ch-duel';
-        var dp = document.createElement('div'); dp.className = 'ch-player'; dp.textContent = mFresh.duel.a + '  vs  ' + mFresh.duel.b;
-        var dtg = document.createElement('span'); dtg.className = 'ch-tag'; dtg.textContent = 'DUELL'; dp.appendChild(dtg);
-        var dt = document.createElement('div'); dt.className = 'ch-text'; var dNew = /^Duell i [^:]*:[^.]*\.\s*(Vem .*)$/.exec(mFresh.duel.text);
-        dt.textContent = dNew ? (chMetricLabelTv(mFresh.duel.metric) + ' — ' + dNew[1]) : mFresh.duel.text.replace(/^Duell i /, '').replace(/^[^:]*:\s*[^—]*—\s*/, chMetricLabelTv(mFresh.duel.metric) + ' — ');
+        var dp = document.createElement('div'); dp.className = 'ch-player'; dp.textContent = d.shadow ? (d.a + '  vs  skuggan') : (d.a + '  vs  ' + d.b);
+        var dtg = document.createElement('span'); dtg.className = 'ch-tag'; dtg.textContent = d.shadow ? 'SKUGGDUELL' : 'DUELL'; dp.appendChild(dtg);
+        var dt = document.createElement('div'); dt.className = 'ch-text';
+        var dNew = /^(?:Skugg)?[Dd]uell i [^:]*:[^.]*\.\s*(.*)$/.exec(d.text || '');
+        dt.textContent = dNew ? (chMetricLabelTv(d.metric) + ' — ' + dNew[1]) : String(d.text || '').replace(/^Duell i /, '').replace(/^[^:]*:\s*[^—]*—\s*/, chMetricLabelTv(d.metric) + ' — ');
         dc.appendChild(dp); dc.appendChild(dt);
         chCards.appendChild(dc); cardEls.push(dc);
-      }
+      });
       show('challenge-screen');
       await wait(600);
       for(var ci = 0; ci < cardEls.length; ci++) {
         cardEls[ci].classList.add('shown');
         await wait(900);
       }
-      await wait(Math.max(6000, challenges.length * 1200));
+      await wait(Math.max(6000, cardEls.length * 1200));
     }
   } catch(e) {}
 

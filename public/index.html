@@ -756,6 +756,9 @@ let currentBanned = new Set();
 let currentMatchData = null;
 
 function escCh(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+// Dueller: match.duels (alla spelare, 2026-12-13) eller aldre match.duel (en duell)
+function matchDuelsClient(m){ return Array.isArray(m && m.duels) ? m.duels : (m && m.duel ? [m.duel] : []); }
+function matchDuelResultsClient(m){ return Array.isArray(m && m.duelResults) ? m.duelResults : (m && m.duelResult ? [m.duelResult] : []); }
 
 async function apiFetch(path, options={}) {
   const res = await fetch(API+path, {headers:{'Content-Type':'application/json'},...options});
@@ -2213,6 +2216,30 @@ function nowItemPlan(itemsText, alias){
   return out;
 }
 
+// Spelarens duell i kort form for Nu-sidans rad (+ utfall nar matchen ar lankad)
+function nowDuelLine(m, alias){
+  var ds = matchDuelsClient(m), rs = matchDuelResultsClient(m);
+  for(var i = 0; i < ds.length; i++){
+    var d = ds[i];
+    if(d.a !== alias && d.b !== alias) continue;
+    var lm = /^(?:Skugg)?[Dd]uell i ([^:]+):/.exec(d.text || '');
+    var label = lm ? lm[1] : 'duell';
+    var lower = /längst under|Håll dig under/.test(d.text || '');
+    var num = function(a){ return (d.target && d.target[a] != null) ? String(d.target[a]).replace('.', ',') : '?'; };
+    var txt, r = rs[i];
+    if(d.shadow || !d.b){
+      txt = '👤 Skuggduell i ' + label + ': ' + (lower ? 'håll dig under' : 'slå') + ' din normala nivå (' + num(alias) + ')';
+      if(r && r.matched) txt += ' — ' + (r.winner ? 'du slog din skugga! (' + String(r[alias].actual).replace('.', ',') + ')' : 'skuggan vann (' + String(r[alias].actual).replace('.', ',') + ')');
+    } else {
+      var other = d.a === alias ? d.b : d.a;
+      txt = '⚔ Duell mot ' + other + ' i ' + label + ': ' + (lower ? 'hamna längre under din normala nivå' : 'överträffa din normala nivå mer') + ' än ' + other + '. Normalt: ' + alias + ' ' + num(alias) + ' · ' + other + ' ' + num(other);
+      if(r && r.matched) txt += ' — ' + (r.winner ? (r.winner === alias ? 'du vann!' : other + ' vann') : 'oavgjort');
+    }
+    return txt;
+  }
+  return '';
+}
+
 async function loadNow() {
   var el = document.getElementById('now-content');
   if(!el) return;
@@ -2371,14 +2398,6 @@ async function loadNow() {
     card.appendChild(bDiv);
   }
 
-  // Duell
-  if(cur.duel && cur.duel.text) {
-    var du = document.createElement('div');
-    du.style.cssText = 'font-size:13px;color:#e0a030;font-weight:600;margin-bottom:12px';
-    du.textContent = '⚔ ' + cur.duel.text;
-    card.appendChild(du);
-  }
-
   // En rad per spelare: bild, hjalte, reserv, utmaning (+ itemplan pa din rad). Du forst.
   var chByAlias = {};
   (cur.challenges || []).forEach(function(ch){ if(ch && ch.alias) chByAlias[ch.alias] = ch; });
@@ -2424,6 +2443,13 @@ async function loadNow() {
         info.appendChild(lv);
       }
     }
+    var dl = nowDuelLine(cur, alias);
+    if(dl) {
+      var dEl = document.createElement('div');
+      dEl.style.cssText = 'font-size:12px;color:#e0a030;margin-top:4px;line-height:1.4';
+      dEl.textContent = dl;
+      info.appendChild(dEl);
+    }
     if(isMe) {
       var plan = nowItemPlan(cur.items, alias);
       if(plan.length) {
@@ -2445,7 +2471,88 @@ async function loadNow() {
   qa.appendChild(b1); qa.appendChild(b2);
   card.appendChild(qa);
   el.appendChild(card);
+  nowScoreSheet(matches, plist, el);
   nowScheduleRefresh();
+}
+// POANGUNDERLAG (2026-12-13): per spelare och kvall — vinster, utmaningsnivaer, duellvinster.
+// Appen raknar INGEN totalpoang (Oskar for poangen utanfor appen) — det har ar bara underlaget.
+// Kvall = createdAt minus 6 h (sa matcher efter midnatt hor till kvallen innan). PUGGE = Tobbe/TOBBE.
+function nowAliasKey(a){ return /^tobbe$/i.test(a || '') ? 'PUGGE' : a; }
+function nowEveningKey(iso){ var d = new Date(new Date(iso).getTime() - 6 * 3600 * 1000); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+function nowScoreSheet(matches, plist, el){
+  var lan = matches.filter(function(m){ return m.createdAt && m.mode !== 'auto' && ((m.challenges && m.challenges.length) || matchDuelsClient(m).length); });
+  if(!lan.length) return;
+  var keys = [];
+  lan.forEach(function(m){ var k = nowEveningKey(m.createdAt); if(keys.indexOf(k) < 0) keys.push(k); });
+  keys.sort().reverse();
+  var ev = (window._nowEvening && keys.indexOf(window._nowEvening) >= 0) ? window._nowEvening : keys[0];
+  var ms = lan.filter(function(m){ return nowEveningKey(m.createdAt) === ev; });
+  var rows = {}, pending = 0;
+  function row(a){ a = nowAliasKey(a); return rows[a] || (rows[a] = { alias: a, played: 0, done: 0, wins: 0, chPts: 0, lv: [0, 0, 0], duelW: 0, duelN: 0 }); }
+  ms.forEach(function(m){
+    var draft = m.currentDraft || m.draft || {};
+    var linked = !!m.openDotaMatchId;
+    if(!linked) pending++;
+    var res = m.matchResult || m.result;
+    Object.keys(draft).forEach(function(a){ var r = row(a); r.played++; if(linked){ r.done++; if(res === 'win') r.wins++; } });
+    (m.challengeResults || []).forEach(function(cr){
+      if(!cr || !cr.matched || !(cr.level > 0)) return;
+      var r = row(cr.alias); r.chPts += cr.level; if(cr.level <= 3) r.lv[cr.level - 1]++;
+    });
+    var ds = matchDuelsClient(m), rs = matchDuelResultsClient(m);
+    ds.forEach(function(d, i){
+      var r0 = rs[i];
+      if(!r0 || !r0.matched) return;
+      [d.a, d.b].filter(Boolean).forEach(function(a){ var r = row(a); r.duelN++; if(r0.winner === a) r.duelW++; });
+    });
+  });
+  var order = (plist || []).map(function(p){ return nowAliasKey(p.name); });
+  var list = Object.keys(rows).map(function(k){ return rows[k]; }).sort(function(x, y){
+    var ix = order.indexOf(x.alias), iy = order.indexOf(y.alias);
+    return (ix < 0 ? 99 : ix) - (iy < 0 ? 99 : iy) || x.alias.localeCompare(y.alias);
+  });
+
+  var box = document.createElement('div');
+  box.className = 'card';
+  box.style.marginTop = '16px';
+  var top = document.createElement('div');
+  top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px';
+  var h = document.createElement('div');
+  h.style.cssText = 'font-family:Rajdhani,sans-serif;font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--gold)';
+  h.textContent = 'Poängunderlag — kvällen';
+  top.appendChild(h);
+  if(keys.length > 1) {
+    var sel = document.createElement('select');
+    sel.style.cssText = 'background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:4px 8px;border-radius:4px;font-size:12px';
+    keys.forEach(function(k){ var o = document.createElement('option'); o.value = k; o.textContent = k; if(k === ev) o.selected = true; sel.appendChild(o); });
+    sel.onchange = function(){ window._nowEvening = sel.value; loadNow(); };
+    top.appendChild(sel);
+  }
+  box.appendChild(top);
+
+  var wrap = document.createElement('div');
+  wrap.style.cssText = 'overflow-x:auto';
+  var tbl = document.createElement('table');
+  tbl.style.cssText = 'width:100%;border-collapse:collapse;font-size:13px';
+  var cols = [['Spelare', 'left'], ['Matcher', 'right'], ['Vinster', 'right'], ['Utmaning', 'right'], ['N1 · N2 · N3', 'right'], ['Dueller', 'right']];
+  var thead = document.createElement('tr');
+  cols.forEach(function(c){ var th = document.createElement('th'); th.textContent = c[0]; th.style.cssText = 'text-align:' + c[1] + ';padding:6px 8px;color:var(--text-dim);font-size:11px;text-transform:uppercase;letter-spacing:.05em;font-weight:600;white-space:nowrap'; thead.appendChild(th); });
+  tbl.appendChild(thead);
+  list.forEach(function(r){
+    var tr = document.createElement('tr');
+    tr.style.borderTop = '1px solid var(--border)';
+    var cells = [r.alias, r.done + (r.played > r.done ? ' (+' + (r.played - r.done) + ')' : ''), String(r.wins), String(r.chPts), r.lv.join(' · '), r.duelW + ' av ' + r.duelN];
+    cells.forEach(function(v, i){ var td = document.createElement('td'); td.textContent = v; td.style.cssText = 'padding:6px 8px;white-space:nowrap;text-align:' + cols[i][1] + (i === 0 ? ';font-weight:600' : ';font-family:var(--mono)'); tr.appendChild(td); });
+    tbl.appendChild(tr);
+  });
+  wrap.appendChild(tbl);
+  box.appendChild(wrap);
+  var note = document.createElement('div');
+  note.style.cssText = 'font-size:11px;color:var(--text-dim);margin-top:8px;line-height:1.5';
+  note.textContent = 'Utmaning = summan av klarade nivåer (nivå 1 = 1, nivå 2 = 2, nivå 3 = 3). Dueller = vunna av avgjorda, skuggdueller inräknade. '
+    + 'Bara länkade matcher räknas' + (pending ? ' — ' + pending + ' match' + (pending > 1 ? 'er' : '') + ' väntar (visas som +N under Matcher)' : '') + '. Appen räknar ingen totalpoäng.';
+  box.appendChild(note);
+  el.appendChild(box);
 }
 // Uppdatera Nu-sidan var 15:e s medan den visas (lage, nya strats, byten i draften)
 function nowScheduleRefresh(){
@@ -3540,15 +3647,18 @@ async function loadOpenDotaStats(m) {
         + m.gsiAwards.awards.map(function(a){ return '<div style="padding:2px 0">' + escCh(a.title) + ': <strong>' + escCh(a.alias) + '</strong> <span style="color:var(--text-dim);font-size:12px">(' + escCh(a.text) + ')</span></div>'; }).join('')
         + '</div>';
     }
-    // Duell (servern utvarderar vid lankning: vem slog sitt eget snitt mest)
-    if(m.duel){
-      var dr = m.duelResult, dl = '<strong style="color:#e0a030">⚔ ' + escCh(m.duel.text) + '</strong>';
+    // Dueller (servern utvarderar vid lankning: vem slog sitt eget snitt mest; skuggduell = mot sin egen normala niva)
+    var mDuels = matchDuelsClient(m), mDuelRes = matchDuelResultsClient(m);
+    mDuels.forEach(function(d, di){
+      var dr = mDuelRes[di], dl = '<strong style="color:#e0a030">' + (d.shadow ? '👤 ' : '⚔ ') + escCh(d.text) + '</strong>';
       if(dr && dr.matched){
-        dl += ' &nbsp;<span style="font-weight:700;color:#e0a030">' + (dr.winner ? escCh(dr.winner) + ' vann' : 'Oavgjort') + '</span>'
-          + ' <span style="color:var(--text-dim);font-size:12px">(' + [m.duel.a, m.duel.b].map(function(a){ return escCh(a) + ' ' + String(dr[a].actual).replace('.', ',') + (m.duel.target && m.duel.target[a] != null ? ' (normalt ' + String(m.duel.target[a]).replace('.', ',') + ')' : ''); }).join(' · ') + ')</span>';
+        var who = [d.a, d.b].filter(Boolean);
+        var verdict = d.shadow ? (dr.winner ? escCh(d.a) + ' slog sin skugga' : 'Skuggan vann') : (dr.winner ? escCh(dr.winner) + ' vann' : 'Oavgjort');
+        dl += ' &nbsp;<span style="font-weight:700;color:#e0a030">' + verdict + '</span>'
+          + ' <span style="color:var(--text-dim);font-size:12px">(' + who.map(function(a){ return escCh(a) + ' ' + String(dr[a].actual).replace('.', ',') + (d.target && d.target[a] != null ? ' (normalt ' + String(d.target[a]).replace('.', ',') + ')' : ''); }).join(' · ') + ')</span>';
       } else dl += ' &nbsp;<span style="color:var(--text-dim);font-size:12px">avgörs när matchen länkats</span>';
       html += '<div style="font-size:13px;padding:6px 0 0">' + dl + '</div>';
-    }
+    });
     html += '</div>';
     // Persistera utfallet (Sasong-vyns statistik laser challengeResults; detaljvyn visar redan live har).
     // Oparsad match -> anropet nudgar aven en parse-begaran mot OpenDota. Parsad men osparad snapshot -> kommer ikapp.

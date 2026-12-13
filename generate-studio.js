@@ -397,11 +397,21 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
     personal_challenges: challengeResults,
     match_awards: (strategyMatch && strategyMatch.gsiAwards && strategyMatch.gsiAwards.awards && strategyMatch.gsiAwards.awards.length)
       ? strategyMatch.gsiAwards.awards.map(a => ({ award: a.title, player: a.alias, detail: a.text })) : null,
-    duel: (strategyMatch && strategyMatch.duel && strategyMatch.duelResult && strategyMatch.duelResult.matched) ? {
-      players: [strategyMatch.duel.a, strategyMatch.duel.b], stat: strategyMatch.duel.metric,
-      winner: strategyMatch.duelResult.winner || 'draw',
-      vs_own_average: { [strategyMatch.duel.a]: strategyMatch.duelResult[strategyMatch.duel.a].score, [strategyMatch.duel.b]: strategyMatch.duelResult[strategyMatch.duel.b].score }
-    } : null,
+    // Dueller (alla spelare sedan 2026-12-13, skuggduell = mot sin egen normala niva). Aldre matcher: duel/duelResult.
+    duels: (() => {
+      if (!strategyMatch) return null;
+      const ds = Array.isArray(strategyMatch.duels) ? strategyMatch.duels : (strategyMatch.duel ? [strategyMatch.duel] : []);
+      const rs = Array.isArray(strategyMatch.duelResults) ? strategyMatch.duelResults : (strategyMatch.duelResult ? [strategyMatch.duelResult] : []);
+      const out = ds.map((d, i) => ({ d, r: rs[i] })).filter(x => x.r && x.r.matched).map(({ d, r }) => {
+        const who = [d.a, d.b].filter(Boolean);
+        return {
+          type: d.shadow ? 'shadow duel (vs own usual level)' : 'head-to-head', players: who, stat: d.metric,
+          winner: d.shadow ? (r.winner ? d.a : 'the shadow') : (r.winner || 'draw'),
+          vs_own_average: Object.fromEntries(who.map(al => [al, r[al].score]))
+        };
+      });
+      return out.length ? out : null;
+    })(),
     players: players
   };
 
@@ -447,7 +457,7 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
     + 'challenge for this match, with verified results. Each challenge has three escalating levels (L1 hard, L2 harder, '
     + 'L3 nearly impossible); achieved_level says how far they got (0 = missed even L1, 3 = the near-impossible feat). '
     + 'Weave the 1-3 most interesting outcomes into the discussion — a level 3 is a huge deal, a 0 is a flop. Do NOT recite the full challenge list.'
-    + ' If duel is present: two DHS players were in a head-to-head duel — who beat their OWN usual level in that stat by the most (vs_own_average, in percentile points). A quick jab about the duel winner is welcome.'
+    + ' If duels is present: every DHS player was in a duel. Head-to-head = two DHS players, the winner is whoever beat their OWN usual level in that stat by the most (vs_own_average, in percentile points). Shadow duel = one player against their own usual level (won if vs_own_average > 0). Pick at most one or two duels worth a quick jab — do not list them all.'
     + ' If match_awards is present: fun live-tracked awards for the DHS players (e.g. most distance run, most time dead, most gold left unspent). Pick at most one or two that fit the story — they are jokes and colour, not analysis.'
     + '\n\nTEAMFIGHT: biggest_teamfights in MATCH DATA contains the single most decisive teamfight of the match (net_gold_swing, dhs_won, deaths, who was involved). '
     + 'If — and only if — the conversation naturally reaches that part of the match, have one voice describe what was at stake and who came out ahead. '
