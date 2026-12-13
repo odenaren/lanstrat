@@ -1086,7 +1086,16 @@ app.get('/api/diag/capture/:id.png', (req, res) => {
   res.send(buf);
 });
 
-app.get('/api/status', (req, res) => res.json(Object.assign({ liveMatchId: liveMatchId }, serverStatus)));
+// live: Playbook-match-id -> { state, clock, at } fran GSI (bara matcher med GSI-ticks senaste 3 h).
+// Nu-sidan visar "Hjalteval"/"Minut 23"/"Klar" per pagaende match. Ligger i minnet (nollstalls vid omstart).
+app.get('/api/status', (req, res) => {
+  const live = {};
+  Object.keys(gsiMatchState).forEach(id => {
+    const ms = gsiMatchState[id];
+    if (ms && ms.at && Date.now() - ms.at < 3 * 60 * 60 * 1000) live[id] = { state: ms.lastState, clock: ms.clock || 0, at: ms.at };
+  });
+  res.json(Object.assign({ liveMatchId: liveMatchId, live: live }, serverStatus));
+});
 app.post('/api/status/generating', (req, res) => {
   serverStatus.generating = !!req.body.generating;
   res.json(serverStatus);
@@ -3546,6 +3555,9 @@ app.post('/api/gsi', async (req, res) => {
       if (state === 'DOTA_GAMERULES_STATE_HERO_SELECTION' && ms.lastState !== state) ms.seenUnavailable = new Set();
       justEnteredStrategyTime = state === 'DOTA_GAMERULES_STATE_STRATEGY_TIME' && ms.lastState !== state;
       ms.lastState = state;
+      // Nu-sidan: lage per match (se /api/status live)
+      ms.clock = (body.map && body.map.clock_time) || 0;
+      ms.at = Date.now();
     }
 
     diag.gsi(body.player && body.player.steamid, state, body.map && body.map.matchid);

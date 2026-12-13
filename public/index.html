@@ -2163,43 +2163,153 @@ function startPolling() {
 
 // ===================== HISTORY =====================
 // ===================== NU (landning: aktuell match) =====================
+// NU-SIDAN (ombyggd 2026-12-13 for flera matcher samtidigt):
+// "Jag ar" per enhet (localStorage dhsMe) -> sidan oppnar matchen du ar med i.
+// Overst ett kort per pagaende match (lage fran GSI via /api/status live), under det
+// en rad per spelare i vald match: hjalte, reserv, utmaning (+ din itemplan).
+var NOW_ACTIVE_MS = 3 * 60 * 60 * 1000;
+var _nowTimer = null;
+function nowMe(){ try { return localStorage.getItem('dhsMe') || ''; } catch(e){ return ''; } }
+function nowSetMe(a){ try { if(a) localStorage.setItem('dhsMe', a); else localStorage.removeItem('dhsMe'); } catch(e){} }
+function nowDraftOf(m){ return m.currentDraft || m.draft || {}; }
+// Lage per match: GSI-state -> kort text. Ingen GSI-data = "Ej startad".
+function nowLiveLabel(m, live){
+  var res = m.matchResult || m.result;
+  if(res === 'win') return { text: 'Vinst', tone: 'green' };
+  if(res === 'loss') return { text: 'Förlust', tone: 'red' };
+  var l = live && live[m.id];
+  if(!l || !l.state) return { text: 'Ej startad', tone: 'dim' };
+  var s = l.state;
+  if(s.indexOf('POST_GAME') >= 0) return { text: 'Klar', tone: 'gold' };
+  if(Date.now() - l.at > 5 * 60 * 1000) return { text: 'Väntar', tone: 'dim' };
+  if(s.indexOf('GAME_IN_PROGRESS') >= 0) return { text: 'Minut ' + Math.max(0, Math.floor((l.clock || 0) / 60)), tone: 'gold' };
+  if(s.indexOf('PRE_GAME') >= 0) return { text: 'Strax igång', tone: 'gold' };
+  if(s.indexOf('HERO_SELECTION') >= 0 || s.indexOf('STRATEGY_TIME') >= 0 || s.indexOf('TEAM_SHOWCASE') >= 0) return { text: 'Hjälteval', tone: 'gold' };
+  if(s.indexOf('LOAD') >= 0 || s.indexOf('WAIT') >= 0 || s.indexOf('INIT') >= 0) return { text: 'Laddar', tone: 'gold' };
+  return { text: 'Ej startad', tone: 'dim' };
+}
+function nowBadge(lbl){
+  var c = { green: 'var(--green)', red: 'var(--red)', gold: 'var(--gold)', dim: 'var(--text-dim)' }[lbl.tone] || 'var(--text-dim)';
+  var b = document.createElement('span');
+  b.style.cssText = 'font-family:var(--mono);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:3px 10px;border-radius:4px;white-space:nowrap;border:1px solid ' + c + ';color:' + c;
+  b.textContent = lbl.text;
+  return b;
+}
+function nowPortrait(hero, w, h){
+  var box = document.createElement('div');
+  box.style.cssText = 'width:' + w + 'px;height:' + h + 'px;border-radius:4px;overflow:hidden;background:var(--surface2);border:1px solid var(--border);flex-shrink:0';
+  var src = hero ? heroImgByName(hero) : null;
+  if(src){ var img = document.createElement('img'); img.src = src; img.loading = 'lazy'; img.alt = hero; img.style.cssText = 'width:100%;height:100%;object-fit:cover;object-position:center top'; box.appendChild(img); }
+  return box;
+}
+// Spelarens itemplan ur match.items (samma format som servern laser: "## Alias" + "**Item**"-rader)
+function nowItemPlan(itemsText, alias){
+  if(!itemsText || !alias) return [];
+  var secs = itemsText.split(/^##\s+/m).slice(1);
+  var sec = secs.find(function(s){ return s.split('\n')[0].trim().toLowerCase() === alias.toLowerCase(); });
+  if(!sec) return [];
+  var out = [], re = /^\s*\*\*([^*]+)\*\*/gm, mm;
+  while((mm = re.exec(sec))) out.push(mm[1].trim());
+  return out;
+}
+
 async function loadNow() {
   var el = document.getElementById('now-content');
   if(!el) return;
-  el.textContent = '';
-  var loading = document.createElement('div');
-  loading.style.cssText = 'color:var(--text-dim);padding:40px;text-align:center';
-  loading.textContent = 'Laddar…';
-  el.appendChild(loading);
+  var firstLoad = !el.firstChild;
+  if(firstLoad) {
+    var loading = document.createElement('div');
+    loading.style.cssText = 'color:var(--text-dim);padding:40px;text-align:center';
+    loading.textContent = 'Laddar…';
+    el.appendChild(loading);
+  }
 
-  var matches = [], status = {};
+  var matches = [], status = {}, plist = [];
   try { matches = await apiFetch('/matches'); } catch(e){}
   try { status = await apiFetch('/status'); } catch(e){}
+  try { plist = await apiFetch('/players'); } catch(e){}
+  var live = (status && status.live) || {};
+  var me = nowMe();
 
-  // Kvallens/aktuella match: den match livefunktionerna jobbar mot (liveMatchId — inte TV:ns repris), annars senaste skapade
-  var cur = null;
-  var liveId = status && (status.liveMatchId || status.latestMatchId);
-  if(liveId) cur = matches.find(function(m){ return m.id === liveId; });
-  if(!cur && matches.length) cur = matches.slice().sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); })[0];
-  // Flera gang samtidigt: alla aktiva strats (< 3 h, ej spelade/lankade) gar att valja mellan
-  var activeStrats = matches.filter(function(m){ return m.createdAt && m.mode !== 'auto' && !m.openDotaMatchId && (Date.now() - new Date(m.createdAt).getTime()) < 3*60*60*1000; })
+  // Pagaende matcher: strats < 3 h, ej auto, ej lankade (lankad = spelad -> forsvinner fran overblicken)
+  var activeStrats = matches.filter(function(m){ return m.createdAt && m.mode !== 'auto' && !m.openDotaMatchId && (Date.now() - new Date(m.createdAt).getTime()) < NOW_ACTIVE_MS; })
     .sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); });
-  if(window._nowPickId){ var picked = activeStrats.find(function(m){ return m.id === window._nowPickId; }); if(picked) cur = picked; }
+
+  // Vald match: manuellt vald > din nyaste aktiva > livefunktionernas > nyaste aktiva > senaste overhuvudtaget
+  var cur = null;
+  if(window._nowPickId) cur = matches.find(function(m){ return m.id === window._nowPickId; }) || null;
+  if(!cur && me) cur = activeStrats.find(function(m){ return Object.prototype.hasOwnProperty.call(nowDraftOf(m), me); }) || null;
+  if(!cur && status && status.liveMatchId) cur = activeStrats.find(function(m){ return m.id === status.liveMatchId; }) || null;
+  if(!cur && activeStrats.length) cur = activeStrats[0];
+  if(!cur && matches.length) cur = matches.slice().sort(function(a,b){ return new Date(b.createdAt) - new Date(a.createdAt); })[0];
 
   el.textContent = '';
-  if(activeStrats.length > 1) {
-    var bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;font-size:13px;color:var(--text-dim)';
-    bar.appendChild(document.createTextNode('Aktiva strats:'));
-    activeStrats.forEach(function(m){
+
+  // ── "Jag ar" ──
+  var meRow = document.createElement('div');
+  meRow.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px;font-size:13px;color:var(--text-dim)';
+  var names = (plist || []).map(function(p){ return p.name; }).filter(Boolean);
+  if(!me) {
+    var ask = document.createElement('div');
+    ask.style.cssText = 'width:100%;font-family:Rajdhani,sans-serif;font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--gold);margin-bottom:2px';
+    ask.textContent = 'Vem är du? (sparas på den här enheten)';
+    meRow.appendChild(ask);
+    names.forEach(function(n){
       var b = document.createElement('button');
-      b.className = 'btn' + (cur && m.id === cur.id ? ' btn-gold' : '');
-      b.style.cssText = 'padding:4px 10px;font-size:12px';
-      b.textContent = (m.name || 'Strat') + ' — ' + Object.keys(m.currentDraft || m.draft || {}).join(', ');
-      b.onclick = function(){ window._nowPickId = m.id; loadNow(); };
-      bar.appendChild(b);
+      b.className = 'btn btn-ghost';
+      b.style.cssText = 'padding:6px 12px;font-size:13px';
+      b.textContent = n;
+      b.onclick = function(){ nowSetMe(n); window._nowPickId = null; loadNow(); };
+      meRow.appendChild(b);
     });
-    el.appendChild(bar);
+  } else {
+    meRow.appendChild(document.createTextNode('Du är'));
+    var sel = document.createElement('select');
+    sel.style.cssText = 'background:var(--surface2);border:1px solid var(--border);color:var(--gold);font-weight:700;padding:4px 8px;border-radius:4px;font-size:13px';
+    names.concat(names.indexOf(me) < 0 ? [me] : []).forEach(function(n){ var o = document.createElement('option'); o.value = n; o.textContent = n; if(n === me) o.selected = true; sel.appendChild(o); });
+    var oNone = document.createElement('option'); oNone.value = ''; oNone.textContent = '— ingen —'; sel.appendChild(oNone);
+    sel.onchange = function(){ nowSetMe(sel.value); window._nowPickId = null; loadNow(); };
+    meRow.appendChild(sel);
+  }
+  el.appendChild(meRow);
+
+  // ── Overblick: ett kort per pagaende match (bara nar det finns fler an en) ──
+  if(activeStrats.length > 1) {
+    var ovTitle = document.createElement('div');
+    ovTitle.style.cssText = 'font-family:Rajdhani,sans-serif;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--text-dim);margin-bottom:8px';
+    ovTitle.textContent = 'Pågående matcher';
+    el.appendChild(ovTitle);
+    var grid = document.createElement('div');
+    grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:10px;margin-bottom:16px';
+    activeStrats.forEach(function(m){
+      var d = nowDraftOf(m), mine = !!(me && Object.prototype.hasOwnProperty.call(d, me)), sel = cur && m.id === cur.id;
+      var c = document.createElement('div');
+      c.style.cssText = 'cursor:pointer;background:var(--surface);border:1px solid ' + (sel ? 'var(--gold)' : 'var(--border)') + ';border-radius:6px;padding:10px 12px;' + (sel ? 'box-shadow:0 0 14px -6px var(--gold)' : '');
+      c.onclick = function(){ window._nowPickId = m.id; loadNow(); };
+      var top = document.createElement('div');
+      top.style.cssText = 'display:flex;justify-content:space-between;align-items:flex-start;gap:8px;margin-bottom:8px';
+      var nm = document.createElement('div');
+      nm.style.cssText = 'font-family:var(--mono);font-size:13px;font-weight:700;color:' + (sel ? 'var(--gold)' : 'var(--text)') + ';text-transform:uppercase;line-height:1.3';
+      nm.textContent = m.name || 'Strat';
+      if(mine) { var tag = document.createElement('div'); tag.style.cssText = 'font-size:10px;color:var(--gold);letter-spacing:.08em;margin-top:2px'; tag.textContent = '★ DIN MATCH'; nm.appendChild(tag); }
+      top.appendChild(nm); top.appendChild(nowBadge(nowLiveLabel(m, live)));
+      c.appendChild(top);
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap';
+      Object.keys(d).forEach(function(alias){
+        var cell = document.createElement('div');
+        cell.style.cssText = 'width:46px;text-align:center';
+        cell.appendChild(nowPortrait(d[alias], 46, 26));
+        var an = document.createElement('div');
+        an.style.cssText = 'font-size:9px;margin-top:2px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:' + (alias === me ? 'var(--gold)' : 'var(--text-dim)');
+        an.textContent = alias;
+        cell.appendChild(an);
+        row.appendChild(cell);
+      });
+      c.appendChild(row);
+      grid.appendChild(c);
+    });
+    el.appendChild(grid);
   }
 
   if(!cur) {
@@ -2214,145 +2324,125 @@ async function loadNow() {
     mk.onclick = function(){ showPage('match'); };
     empty.appendChild(mk);
     el.appendChild(empty);
+    nowScheduleRefresh();
     return;
   }
 
-  var draft = cur.currentDraft || cur.draft || {};
-  var briefing = cur.briefing || '';
-  var result = cur.matchResult || cur.result || null;
-  var gameNo = cur.gameNumber || '';
-
+  var draft = nowDraftOf(cur);
+  var isActive = activeStrats.some(function(m){ return m.id === cur.id; });
   var card = document.createElement('div');
   card.className = 'card';
 
-  // Header: namn + spelnummer + resultatbadge
+  // Header: namn + spel + lage
   var head = document.createElement('div');
-  head.style.cssText = 'display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:16px';
+  head.style.cssText = 'display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:14px';
   var htitle = document.createElement('div');
   var h2 = document.createElement('h2');
   h2.style.cssText = 'font-family:var(--mono);font-size:22px;color:var(--gold);text-transform:uppercase;letter-spacing:.03em;text-shadow:0 0 18px rgba(44,224,224,.25)';
   h2.textContent = cur.name || 'Aktuell match';
   var sub = document.createElement('div');
   sub.style.cssText = 'color:var(--text-dim);font-size:13px;margin-top:3px';
-  var subTxt = gameNo ? ('Spel ' + gameNo) : 'Aktuell match';
-  if(cur.mode === 'pub') subTxt += ' · Omvänd';
+  var subTxt = cur.gameNumber ? ('Spel ' + cur.gameNumber) : '';
+  if(cur.mode === 'pub') subTxt += (subTxt ? ' · ' : '') + 'Omvänd';
+  if(!isActive) subTxt += (subTxt ? ' · ' : '') + 'Senaste matchen';
   sub.textContent = subTxt;
-  htitle.appendChild(h2); htitle.appendChild(sub);
-  var statusBadge = document.createElement('span');
-  var badgeBase = 'font-family:var(--mono);font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;padding:4px 12px;border-radius:4px;';
-  if(result === 'win'){ statusBadge.textContent = 'Vinst'; statusBadge.style.cssText = badgeBase + 'background:rgba(51,230,166,.14);color:var(--green);border:1px solid #33e6a655'; }
-  else if(result === 'loss'){ statusBadge.textContent = 'Förlust'; statusBadge.style.cssText = badgeBase + 'background:rgba(255,92,114,.13);color:var(--red);border:1px solid #ff5c7255'; }
-  else { statusBadge.textContent = 'Pågår'; statusBadge.style.cssText = badgeBase + 'background:rgba(44,224,224,.12);color:var(--gold);border:1px solid var(--gold-dim)'; }
-  head.appendChild(htitle); head.appendChild(statusBadge);
+  htitle.appendChild(h2); if(subTxt) htitle.appendChild(sub);
+  head.appendChild(htitle); head.appendChild(nowBadge(nowLiveLabel(cur, live)));
   card.appendChild(head);
 
-  // Statuschips (endast det som gar att belagga ur matchdata/serverstatus)
-  var chips = document.createElement('div');
-  chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px';
-  function nowChip(label, ok) {
-    var c = document.createElement('span');
-    c.style.cssText = 'font-family:var(--mono);font-size:11px;letter-spacing:.04em;padding:4px 10px;border-radius:4px;background:var(--surface2);border:1px solid ' + (ok ? 'var(--gold-dim)' : 'var(--border)') + ';color:' + (ok ? 'var(--gold)' : 'var(--text-dim)');
-    c.textContent = label;
-    chips.appendChild(c);
-  }
-  var hasStrat = !!(cur.currentStrategy || cur.strategy);
-  var nCh = (cur.challenges && cur.challenges.length) ? cur.challenges.length : 0;
-  nowChip(hasStrat ? 'Strategi klar' : 'Strategi saknas', hasStrat);
-  nowChip(nCh + ' utmaningar', nCh > 0);
-  nowChip(cur.openDotaMatchId ? 'OpenDota länkad' : 'OpenDota väntar', !!cur.openDotaMatchId);
-  nowChip(cur.studioBinId ? 'Eftersnack klar' : 'Eftersnack ej gjord', !!cur.studioBinId);
-  if(status && status.generating) nowChip('Genererar nu…', true);
-  card.appendChild(chips);
-
-  // Briefing
-  if(briefing) {
+  // Briefing (max tva meningar sedan 2026-12-12)
+  if(cur.briefing) {
     var bDiv = document.createElement('div');
-    bDiv.style.cssText = 'background:rgba(44,224,224,.08);border:1px solid var(--gold-dim);border-radius:6px;padding:16px 18px;margin-bottom:18px';
-    var bTitle = document.createElement('div');
-    bTitle.style.cssText = 'font-family:Rajdhani,sans-serif;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--gold);margin-bottom:8px';
-    bTitle.textContent = 'Kaptensbriefing';
-    var bP = document.createElement('div');
-    bP.style.cssText = 'font-size:14px;line-height:1.7;color:var(--text)';
-    bP.textContent = briefing;
-    bDiv.appendChild(bTitle); bDiv.appendChild(bP);
+    bDiv.style.cssText = 'background:rgba(44,224,224,.08);border:1px solid var(--gold-dim);border-radius:6px;padding:12px 16px;margin-bottom:14px;font-size:14px;line-height:1.6;color:var(--text)';
+    bDiv.textContent = cur.briefing;
     card.appendChild(bDiv);
   }
 
-  // Draft-lista (alias -> hjalte)
-  var draftKeys = Object.keys(draft);
-  if(draftKeys.length) {
-    var dl = document.createElement('div');
-    dl.style.cssText = 'display:grid;gap:1px;background:var(--border);border:1px solid var(--border);border-radius:6px;overflow:hidden;margin-bottom:18px';
-    draftKeys.forEach(function(alias){
-      var row = document.createElement('div');
-      row.style.cssText = 'display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--surface)';
-      var who = document.createElement('span');
-      who.style.cssText = 'font-weight:600;font-size:14px';
-      who.textContent = alias;
-      var what = document.createElement('span');
-      what.style.cssText = 'margin-left:auto;color:var(--text-dim);font-size:13px;font-family:var(--mono)';
-      what.textContent = draft[alias];
-      // RESERV: visa reservhjalten (inte om den redan blivit spelarens hjalte)
-      var rsv = RESERV_ENABLED && cur.backups ? cur.backups[alias] : null;
-      if(rsv && rsv !== draft[alias]) {
-        what.textContent = '';
-        what.style.textAlign = 'right';
-        what.appendChild(document.createTextNode(draft[alias]));
-        var rsvEl = document.createElement('div');
-        rsvEl.style.cssText = 'font-size:11px;opacity:.75';
-        rsvEl.textContent = 'reserv: ' + rsv;
-        what.appendChild(rsvEl);
-      }
-      row.appendChild(who); row.appendChild(what);
-      dl.appendChild(row);
-    });
-    card.appendChild(dl);
+  // Duell
+  if(cur.duel && cur.duel.text) {
+    var du = document.createElement('div');
+    du.style.cssText = 'font-size:13px;color:#e0a030;font-weight:600;margin-bottom:12px';
+    du.textContent = '⚔ ' + cur.duel.text;
+    card.appendChild(du);
   }
 
-  // Personliga utmaningar (samma ruta som i detaljvyn, utfallen visas dar efter lankning)
-  if(nCh) {
-    var chBox = document.createElement('div');
-    chBox.style.cssText = 'background:rgba(155,89,182,.08);border:1px solid #8e44ad66;border-radius:6px;padding:14px 16px;margin-bottom:18px';
-    var chTitle = document.createElement('div');
-    chTitle.style.cssText = 'font-family:Rajdhani,sans-serif;font-size:13px;font-weight:700;text-transform:uppercase;color:#9b59b6;margin-bottom:8px';
-    chTitle.textContent = '🎯 Kvällens utmaningar';
-    chBox.appendChild(chTitle);
-    cur.challenges.forEach(function(ch){
-      var row = document.createElement('div');
-      row.style.cssText = 'font-size:13px;color:var(--text);padding:3px 0';
-      var who = document.createElement('strong');
-      who.style.cssText = 'color:var(--gold)';
-      who.textContent = ch.alias;
-      row.appendChild(who);
-      row.appendChild(document.createTextNode(' — ' + ch.text));
+  // En rad per spelare: bild, hjalte, reserv, utmaning (+ itemplan pa din rad). Du forst.
+  var chByAlias = {};
+  (cur.challenges || []).forEach(function(ch){ if(ch && ch.alias) chByAlias[ch.alias] = ch; });
+  var aliases = Object.keys(draft);
+  if(me && aliases.indexOf(me) > 0) { aliases.splice(aliases.indexOf(me), 1); aliases.unshift(me); }
+  var list = document.createElement('div');
+  list.style.cssText = 'display:grid;gap:8px;margin-bottom:16px';
+  aliases.forEach(function(alias){
+    var isMe = alias === me;
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border-radius:6px;background:' + (isMe ? 'rgba(44,224,224,.07)' : 'var(--surface)') + ';border:1px solid ' + (isMe ? 'var(--gold)' : 'var(--border)');
+    row.appendChild(nowPortrait(draft[alias], 72, 40));
+    var info = document.createElement('div');
+    info.style.cssText = 'flex:1;min-width:0';
+    var l1 = document.createElement('div');
+    l1.style.cssText = 'display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px';
+    var who = document.createElement('span');
+    who.style.cssText = 'font-weight:700;font-size:15px;color:' + (isMe ? 'var(--gold)' : 'var(--text)');
+    who.textContent = alias + (isMe ? ' (du)' : '');
+    var hero = document.createElement('span');
+    hero.style.cssText = 'font-family:var(--mono);font-size:13px;color:var(--text)';
+    hero.textContent = draft[alias] || '—';
+    l1.appendChild(who); l1.appendChild(hero);
+    // RESERV: visa reservhjalten (inte om den redan blivit spelarens hjalte)
+    var rsv = RESERV_ENABLED && cur.backups ? cur.backups[alias] : null;
+    if(rsv && rsv !== draft[alias]) {
+      var rsvEl = document.createElement('span');
+      rsvEl.style.cssText = 'font-size:11px;color:var(--text-dim)';
+      rsvEl.textContent = 'reserv: ' + rsv;
+      l1.appendChild(rsvEl);
+    }
+    info.appendChild(l1);
+    var ch = chByAlias[alias];
+    if(ch) {
+      var cl = document.createElement('div');
+      cl.style.cssText = 'font-size:13px;color:#c39bd3;margin-top:4px;line-height:1.4';
+      cl.textContent = '🎯 ' + ch.text + (ch.format === 'revansch' ? ' (revansch)' : '');
+      info.appendChild(cl);
       if(challengeLevelsOf(ch).length > 1) {
-        var lvl = document.createElement('div');
-        lvl.style.cssText = 'font-size:11px;color:var(--text-dim);margin-top:1px';
-        lvl.textContent = challengeLevelLine(ch);
-        row.appendChild(lvl);
+        var lv = document.createElement('div');
+        lv.style.cssText = 'font-size:11px;color:var(--text-dim);margin-top:1px';
+        lv.textContent = challengeLevelLine(ch);
+        info.appendChild(lv);
       }
-      chBox.appendChild(row);
-    });
-    card.appendChild(chBox);
-  }
+    }
+    if(isMe) {
+      var plan = nowItemPlan(cur.items, alias);
+      if(plan.length) {
+        var ip = document.createElement('div');
+        ip.style.cssText = 'font-size:12px;color:var(--text);margin-top:6px';
+        ip.textContent = '🛒 ' + plan.join(' → ');
+        info.appendChild(ip);
+      }
+    }
+    row.appendChild(info);
+    list.appendChild(row);
+  });
+  card.appendChild(list);
 
-  // Snabbatgarder (ateranvander befintliga funktioner)
   var qa = document.createElement('div');
   qa.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px';
-  function nowAct(label, primary, fn) {
-    var b = document.createElement('button');
-    b.className = primary ? 'btn btn-gold' : 'btn btn-ghost';
-    b.textContent = label;
-    b.onclick = fn;
-    qa.appendChild(b);
-  }
-  nowAct('Öppna full matchvy', true, function(){ openDetail(cur.id); });
-  nowAct('Visa på TV', false, function(){ replayOnTv(cur.id); });
-  nowAct('Ny strategi', false, function(){ showPage('match'); });
-  nowAct('Säsong', false, function(){ showPage('season'); });
+  var b1 = document.createElement('button'); b1.className = 'btn btn-gold'; b1.textContent = 'Öppna matchvy'; b1.onclick = function(){ openDetail(cur.id); };
+  var b2 = document.createElement('button'); b2.className = 'btn btn-ghost'; b2.textContent = 'Visa på TV'; b2.onclick = function(){ replayOnTv(cur.id); };
+  qa.appendChild(b1); qa.appendChild(b2);
   card.appendChild(qa);
-
   el.appendChild(card);
+  nowScheduleRefresh();
+}
+// Uppdatera Nu-sidan var 15:e s medan den visas (lage, nya strats, byten i draften)
+function nowScheduleRefresh(){
+  if(_nowTimer) clearTimeout(_nowTimer);
+  _nowTimer = setTimeout(function(){
+    _nowTimer = null;
+    var pg = document.getElementById('page-now');
+    if(pg && pg.classList.contains('active') && !document.hidden) loadNow();
+    else nowScheduleRefresh();
+  }, 15000);
 }
 
 async function loadHistory() {
