@@ -2138,7 +2138,7 @@ async function buildDuel(matches, match, aliases, players, challenges) {
     a, b, metric, kind, base, target,
     text: 'Duell i ' + def.label + ': ' + a + ' mot ' + b + '. '
       + (def.lowerBetter ? 'Vem hamnar längst under sin egen normala nivå?' : 'Vem överträffar sin egen normala nivå mest?')
-      + (norms.length === 2 ? ' Normalt: ' + norms.join(', ') + '.' : '')
+      + (norms.length === 2 ? ' Normalt gör ' + norms.join(' och ') + '.' : '')
   };
 }
 // Lage i duellen fran en spelares GSI-varden (rad-format som OpenDota sa samma raknefunktion funkar)
