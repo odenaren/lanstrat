@@ -215,3 +215,12 @@ Allt hamnar i `Skrivbord\dhs-realtime-test\<datum>\` (`logg.txt`, `gsi.txt`, JSO
 - **En rad per spelare:** bild, hjälte, reserv, utmaning. Din rad står först, är markerad och visar din itemplan. Duellen visas ovanför.
 - Statusetiketterna (OpenDota/Eftersnack) och knapparna Ny strategi/Säsong är borttagna från Nu. Sidan uppdateras själv var 15:e sekund.
 - Testat med påhittad GSI för två grupper och skärmbilder i mobil- och datorbredd (`lanstrat-tools/now-test.js`).
+
+## Dueller för alla + poängunderlag (2026-12-13)
+
+- **Alla spelare duellerar i varje match** (`buildDuels` i server.js). Udda antal → den som blir över får en **skuggduell** mot sin egen normala nivå (vinner om score > 0). Båda typerna är ~50/50, så alla har samma chans till duellpoäng.
+- Parning: den som hade skuggduell för längst sedan får skuggan; paren väljs så att de som mötts minst nyligen möts (offline-test: 5 spelare × 15 matcher → alla 10 par exakt 3 gånger, skugga exakt 3 gånger per spelare). Olika mått inom samma match, inte spelarnas egna utmaningsmått.
+- Lagras som `match.duels` / `match.duelResults` (samma ordning). Äldre matcher med `duel`/`duelResult` visas och utvärderas som förut (`matchDuels`/`matchDuelsClient`).
+- Visas: duellen på varje spelares rad på Nu-sidan, ett kort per duell på TV:ns utmaningsskärm (8 kort ryms på 1080p), alla i matchvyn, lägesrapporter vid minut 12/22/32 till alla duellanter, resultat i overlayn och i eftersnacket (`duels` i studioprompten, server.js + generate-studio.js).
+- **Poängunderlag** längst ner på Nu-sidan: per spelare och kväll (createdAt − 6 h) — länkade matcher (+N väntar), vinster, utmaningsnivåsumma, N1·N2·N3, dueller vunna av avgjorda. Tobbe/TOBBE → PUGGE. **Appen räknar ingen totalpoäng** — Oskar för poängen utanför appen.
+- Test: `lanstrat-tools/duels-all-test.js` (offline), `duels-shot.js` (skärmbilder Nu + TV).
