@@ -2239,21 +2239,44 @@ async function buildDuels(matches, match, aliases, players, challenges) {
   }
   return duels;
 }
-// En sida i duellen ur rad-varden (OpenDota-rad eller GSI-varden i samma format)
-async function duelSideScore(d, alias, heroId, row) {
+// Andel av slutmatchens takt som en spelare brukar ha vid minut t (median, 44 analyserade
+// matcher for DHS-spelarna x 10 spelare, matt 2026-12-13 med lanstrat-tools/growth-curve.js).
+// XPM/GPM/LH stiger under matchen, sa en tidig lagesrapport mot en slutmatchsniva blir orattvis.
+// assists_p10 saknar tidslinje i OpenDota — kills-kurvan anvands som narmevarde.
+const DUEL_GROWTH = {
+  xp_per_min: [[8, 0.43], [10, 0.45], [12, 0.48], [14, 0.51], [16, 0.56], [18, 0.6], [20, 0.63], [22, 0.68], [24, 0.72], [26, 0.76], [28, 0.77], [30, 0.83], [32, 0.83], [34, 0.85], [36, 0.87], [40, 0.89]],
+  gold_per_min: [[8, 0.56], [10, 0.58], [12, 0.63], [14, 0.66], [16, 0.69], [18, 0.72], [20, 0.75], [22, 0.79], [24, 0.82], [26, 0.84], [28, 0.86], [30, 0.88], [32, 0.88], [34, 0.9], [36, 0.91], [40, 0.93]],
+  last_hits_p10: [[8, 0.56], [10, 0.59], [12, 0.64], [14, 0.69], [16, 0.73], [18, 0.79], [20, 0.85], [22, 0.89], [24, 0.92], [26, 0.94], [28, 0.95], [30, 0.96], [32, 0.97], [34, 0.97], [36, 0.97], [40, 0.98]],
+  kills_p10: [[8, 0.53], [10, 0.66], [12, 0.76], [14, 0.83], [16, 0.84], [18, 0.9], [20, 0.96], [22, 1], [24, 0.98], [26, 0.98], [28, 0.98], [30, 0.99], [32, 0.98], [34, 1.01], [36, 1.04], [40, 1.02]],
+  deaths_p10: [[8, 0.52], [10, 0.62], [12, 0.72], [14, 0.8], [16, 0.82], [18, 0.85], [20, 0.9], [22, 0.89], [24, 0.92], [26, 0.92], [28, 0.94], [30, 0.94], [32, 0.93], [34, 0.95], [36, 0.97], [40, 0.97]]
+};
+function duelGrowthAt(metric, min) {
+  const c = DUEL_GROWTH[metric === 'assists_p10' ? 'kills_p10' : metric];
+  if (!c || !c.length) return 1;
+  if (min <= c[0][0]) return c[0][1];
+  for (let i = 1; i < c.length; i++) if (min <= c[i][0]) {
+    const [t0, r0] = c[i - 1], [t1, r1] = c[i];
+    return r0 + (r1 - r0) * (min - t0) / (t1 - t0);
+  }
+  return c[c.length - 1][1];
+}
+// En sida i duellen ur rad-varden (OpenDota-rad eller GSI-varden i samma format).
+// growth < 1 = pagaende match: takten raknas upp till vantad slutmatchstakt innan jamforelsen.
+async function duelSideScore(d, alias, heroId, row, growth) {
   const def = CHALLENGE_CALIBRATED[d.metric];
   const bench = await heroBench(heroId);
   const curve = bench && bench[def.bench];
   if (!curve) return null;
   const v = rateFromRow(def, row);
-  const rk = benchRank(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), v);
-  return { actual: roundRate(def, v), score: Math.round((def.lowerBetter ? d.base[alias] - rk : rk - d.base[alias]) * 100) };
+  const g = growth > 0 ? growth : 1;
+  const rk = benchRank(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), v / g);
+  return { actual: roundRate(def, v), score: Math.round((def.lowerBetter ? d.base[alias] - rk : rk - d.base[alias]) * 100), growth: g };
 }
 // Lage i en duell fran en spelares GSI-varden
 async function duelScoreLive(d, alias, s) {
   if (!s || !(s.clock > 120)) return null;
   const row = { duration: s.clock, kills: s.kills, deaths: s.deaths, assists: s.assists, last_hits: s.last_hits, denies: s.denies, gold_per_min: s.gpm, xp_per_min: s.xpm };
-  return duelSideScore(d, alias, s.heroId, row);
+  return duelSideScore(d, alias, s.heroId, row, duelGrowthAt(d.metric, s.clock / 60));
 }
 // Vinnare: vanlig duell = storst score (|diff| < 1 = oavgjort). Skugga: score > 0 = slog sin normala niva.
 function duelWinner(d, side) {
@@ -3926,7 +3949,8 @@ app.post('/api/gsi', async (req, res) => {
               if (!who.every(al => r[al])) continue;
               gsiDuelReported.add(key);
               const def = CHALLENGE_CALIBRATED[d.metric];
-              const ln = al => al + ' ' + fmtDuel(r[al].actual) + (d.target && d.target[al] != null ? ' (normalt ' + fmtDuel(d.target[al]) + ')' : '');
+              // Normal niva vid just den har minuten (inte slutmatchens), se DUEL_GROWTH
+              const ln = al => al + ' ' + fmtDuel(r[al].actual) + (d.target && d.target[al] != null ? ' (normalt ' + fmtDuel(roundRate(def, d.target[al] * r[al].growth)) + ' vid minut ' + cp + ')' : '');
               const lead = d.shadow
                 ? (r[d.a].score > 0 ? 'Du slår din skugga just nu!' : 'Skuggan leder — än finns tid.')
                 : (Math.abs(r[d.a].score - r[d.b].score) < 1 ? 'Dött lopp!' : ((r[d.a].score > r[d.b].score ? d.a : d.b) + ' leder!'));
