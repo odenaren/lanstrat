@@ -981,7 +981,8 @@ async function runReveal(matchId, gameNumber) {
         var dc = document.createElement('div'); dc.className = 'ch-card ch-duel';
         var dp = document.createElement('div'); dp.className = 'ch-player'; dp.textContent = mFresh.duel.a + '  vs  ' + mFresh.duel.b;
         var dtg = document.createElement('span'); dtg.className = 'ch-tag'; dtg.textContent = 'DUELL'; dp.appendChild(dtg);
-        var dt = document.createElement('div'); dt.className = 'ch-text'; dt.textContent = mFresh.duel.text.replace(/^Duell i /, '').replace(/^[^:]*:\s*[^—]*—\s*/, chMetricLabelTv(mFresh.duel.metric) + ' — ');
+        var dt = document.createElement('div'); dt.className = 'ch-text'; var dNew = /^Duell i [^:]*:[^.]*\.\s*(Vem .*)$/.exec(mFresh.duel.text);
+        dt.textContent = dNew ? (chMetricLabelTv(mFresh.duel.metric) + ' — ' + dNew[1]) : mFresh.duel.text.replace(/^Duell i /, '').replace(/^[^:]*:\s*[^—]*—\s*/, chMetricLabelTv(mFresh.duel.metric) + ' — ');
         dc.appendChild(dp); dc.appendChild(dt);
         chCards.appendChild(dc); cardEls.push(dc);
       }

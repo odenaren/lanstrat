@@ -2133,10 +2133,12 @@ async function buildDuel(matches, match, aliases, players, challenges) {
     target[al] = curve ? roundRate(def, benchValueAt(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), base[al])) : null;
   }
   const fmt = v => String(v).replace('.', ',');
-  const goals = [a, b].filter(al => target[al] != null).map(al => al + ' ' + fmt(target[al]));
+  const norms = [a, b].filter(al => target[al] != null).map(al => al + ' ' + fmt(target[al]) + (draft[al] ? ' på ' + draft[al] : ''));
   return {
     a, b, metric, kind, base, target,
-    text: 'Duell i ' + def.label + ': ' + a + ' mot ' + b + (goals.length === 2 ? ' — egna mål ' + goals.join(', ') : '') + (def.lowerBetter ? '. Den som hamnar längst under sitt mål vinner.' : '. Den som slår sitt mål mest vinner.')
+    text: 'Duell i ' + def.label + ': ' + a + ' mot ' + b + '. '
+      + (def.lowerBetter ? 'Vem hamnar längst under sin egen normala nivå?' : 'Vem överträffar sin egen normala nivå mest?')
+      + (norms.length === 2 ? ' Normalt: ' + norms.join(', ') + '.' : '')
   };
 }
 // Lage i duellen fran en spelares GSI-varden (rad-format som OpenDota sa samma raknefunktion funkar)
@@ -2178,7 +2180,7 @@ function pushDuelOutcome(match, players, notified) {
   if (!d || !r || !r.matched || notified.has('duel')) return;
   notified.add('duel');
   const def = CHALLENGE_CALIBRATED[d.metric];
-  const line = al => al + ': ' + String(r[al].actual).replace('.', ',') + ' ' + def.label + ' (' + (r[al].score >= 0 ? '+' : '') + r[al].score + ' mot eget snitt)';
+  const line = al => al + ': ' + String(r[al].actual).replace('.', ',') + ' ' + def.label + (d.target && d.target[al] != null ? ' (normalt ' + String(d.target[al]).replace('.', ',') + ')' : '');
   const head = r.winner ? r.winner + ' vinner duellen!' : 'Oavgjort!';
   [d.a, d.b].forEach(al => {
     if (!tipsEnabled(players.find(pl => pl.name === al), 'challengeTipsEnabled')) return;
@@ -3803,7 +3805,7 @@ app.post('/api/gsi', async (req, res) => {
                 const ra = await duelScoreLive(d, d.a, sa), rb = await duelScoreLive(d, d.b, sb);
                 if (ra && rb) {
                   const def = CHALLENGE_CALIBRATED[d.metric];
-                  const ln = (al, r) => al + ' ' + String(r.actual).replace('.', ',') + ' (' + (r.score >= 0 ? '+' : '') + r.score + ' mot sitt mål)';
+                  const ln = (al, r) => al + ' ' + String(r.actual).replace('.', ',') + (d.target && d.target[al] != null ? ' (normalt ' + String(d.target[al]).replace('.', ',') + ')' : '');
                   const lead = Math.abs(ra.score - rb.score) < 1 ? 'Dött lopp!' : ((ra.score > rb.score ? d.a : d.b) + ' leder!');
                   const body2 = lead + '\n' + ln(d.a, ra) + '\n' + ln(d.b, rb);
                   const allP = await readPlayers();
