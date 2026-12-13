@@ -205,3 +205,13 @@ Allt hamnar i `Skrivbord\dhs-realtime-test\<datum>\` (`logg.txt`, `gsi.txt`, JSO
   utanför repot). Väljer slumpade spelare, genererar via webbläsaren, läser den sparade matchen och
   rapporterar reserver, arketyp-läckor, briefinglängd, konsolvarningar + skärmbild av strategin.
 - Testskript i `.cjs` om de deklarerar egna `__dirname`/`require` — annars tolkar Node dem som ES-moduler.
+
+## Nu-sidan ombyggd för flera matcher (2026-12-13)
+
+- **"Jag är" per enhet** (`localStorage dhsMe`): sidan öppnar matchen du är med i. Första besöket visar namnknappar.
+- **Ett kort per pågående match** (visas när det finns fler än en) med hjältebilder och läge från GSI: Ej startad / Laddar / Hjälteval / Strax igång / Minut N / Klar / Vinst / Förlust. Servern skickar läget i `/api/status` → `live` (Playbook-match-id → state, clock, at). Ligger i minnet, så efter en omstart står det "Ej startad" tills nästa GSI-tick.
+- **"★ Din match"** bygger på `/api/status` → `aliasMatch` (samma koppling som GSI-flödet använder), annars din nyaste aktiva strat.
+- **Kasserade strats döljs:** ej startad och alla spelare finns i en nyare strat.
+- **En rad per spelare:** bild, hjälte, reserv, utmaning. Din rad står först, är markerad och visar din itemplan. Duellen visas ovanför.
+- Statusetiketterna (OpenDota/Eftersnack) och knapparna Ny strategi/Säsong är borttagna från Nu. Sidan uppdateras själv var 15:e sekund.
+- Testat med påhittad GSI för två grupper och skärmbilder i mobil- och datorbredd (`lanstrat-tools/now-test.js`).
