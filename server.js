@@ -1931,6 +1931,7 @@ function buildChallengeRecord(c) {
   if (CHALLENGE_TIMELINE_METRICS[c.metric]) rec.at = c.at;
   if (c.flavor !== undefined) { rec.flavor = c.flavor; rec.calibrated = c.calibrated || null; }
   if (c.format) rec.format = c.format;
+  if ([1, 2, 3, 4, 5].includes(Number(c.pos))) rec.pos = Number(c.pos);
   return rec;
 }
 
@@ -2004,7 +2005,28 @@ function applyChallengeResults(match, odMatch, players) {
 //   OpenDota-kurva minus spelarens median-percentil i matchhistoriken). Paret roterar.
 const CHALLENGE_REVENGE_MAX = 2;
 const CHALLENGE_REVENGE_CHANCE = 0.6;
-const DUEL_METRICS = ['gold_per_min', 'xp_per_min', 'hero_damage_pm', 'last_hits_p10', 'kills_p10', 'assists_p10', 'deaths_p10'];
+// Duellmatt per rollkombination. Bara matt som GSI skickar live (ingen skada) sa progressionen
+// kan visas under matchen. Core mot support far bara matt som betyder samma sak for bada.
+const DUEL_METRICS = {
+  core: ['gold_per_min', 'last_hits_p10', 'kills_p10', 'xp_per_min', 'deaths_p10'],
+  support: ['assists_p10', 'deaths_p10', 'xp_per_min'],
+  mixed: ['deaths_p10', 'xp_per_min']
+};
+const DUEL_CHECKPOINTS_MIN = [12, 22, 32]; // lagesrapport i overlayn
+let _heroRoleCache = null;
+async function heroIsSupport(heroName) {
+  if (!_heroRoleCache) {
+    _heroRoleCache = {};
+    try { (await (await fetch('https://api.opendota.com/api/heroes')).json()).forEach(h => { _heroRoleCache[h.localized_name.toLowerCase()] = h.roles || []; }); } catch (e) {}
+  }
+  const r = _heroRoleCache[String(heroName || '').toLowerCase()] || [];
+  return r.includes('Support') && !r.includes('Carry');
+}
+// core/support ur AI:ns position (pos 4-5 = support), annars ur hjaltens OpenDota-roller
+async function duelGroup(ch, heroName) {
+  if (ch && ch.pos) return ch.pos >= 4 ? 'support' : 'core';
+  return (await heroIsSupport(heroName)) ? 'support' : 'core';
+}
 function shuffled(arr) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 // Spelarens senaste utmaning fore denna match, med utfall: { ch, res } eller null
 function lastChallengeOutcome(matches, alias, excludeId) {
@@ -2031,23 +2053,50 @@ async function buildRevengeChallenge(matches, alias, heroName, players, excludeI
 }
 async function buildDuel(matches, match, aliases, players, challenges) {
   if (aliases.length < 2) return null;
-  // Paret som duellerat minst nyligen (aldrig = bast), slump vid lika
+  const draft = match.currentDraft || match.draft || {};
+  const group = {};
+  for (const a of aliases) group[a] = await duelGroup(challenges.find(c => c.alias === a), draft[a]);
+  // Paret som duellerat minst nyligen (aldrig = bast); vid lika vinner par med samma sorts roll
   const past = matches.filter(m => m.id !== match.id && m.duel).sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const pairAge = (a, b) => { const k = [a, b].sort().join('|'); const i = past.findIndex(m => [m.duel.a, m.duel.b].sort().join('|') === k); return i === -1 ? 1e9 : i; };
   const pairs = [];
   aliases.forEach((a, i) => aliases.slice(i + 1).forEach(b => pairs.push([a, b])));
-  const best = Math.max(...pairs.map(p => pairAge(p[0], p[1])));
-  const [a, b] = shuffled(shuffled(pairs).filter(p => pairAge(p[0], p[1]) === best)[0]);
+  const rank = p => pairAge(p[0], p[1]) * 10 + (group[p[0]] === group[p[1]] ? 1 : 0);
+  const best = Math.max(...pairs.map(rank));
+  const [a, b] = shuffled(shuffled(pairs).filter(p => rank(p) === best)[0]);
+  const kind = group[a] === group[b] ? group[a] : 'mixed';
   const lastMetric = past[0] && past[0].duel.metric;
   const own = challenges.filter(c => c.alias === a || c.alias === b).map(c => c.metric);
-  const metric = shuffled(DUEL_METRICS.filter(m => m !== lastMetric && !own.includes(m)))[0] || 'gold_per_min';
+  const opts = DUEL_METRICS[kind];
+  const metric = shuffled(opts.filter(m => m !== lastMetric && !own.includes(m)))[0] || shuffled(opts.filter(m => m !== lastMetric))[0] || opts[0];
   const def = CHALLENGE_CALIBRATED[metric];
-  const base = {};
+  // Eget mal = spelarens median-percentil, oversatt till hjalten hen spelar (konkret siffra pa TV:n)
+  const ids = await heroNameToIdMap();
+  const base = {}, target = {};
   for (const al of [a, b]) {
     const ranks = await playerRanks(players.find(p => p.name === al), def).catch(() => []);
     base[al] = ranks.length >= 15 ? Math.round(quantileOf(ranks, 0.5) * 1000) / 1000 : 0.5;
+    const bench = await heroBench(ids[String(draft[al] || '').toLowerCase()]);
+    const curve = bench && bench[def.bench];
+    target[al] = curve ? roundRate(def, benchValueAt(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), base[al])) : null;
   }
-  return { a, b, metric, base, text: 'Duell: ' + a + ' mot ' + b + ' — vem slår sitt eget snitt i ' + def.label + ' mest?' };
+  const fmt = v => String(v).replace('.', ',');
+  const goals = [a, b].filter(al => target[al] != null).map(al => al + ' ' + fmt(target[al]));
+  return {
+    a, b, metric, kind, base, target,
+    text: 'Duell i ' + def.label + ': ' + a + ' mot ' + b + (goals.length === 2 ? ' — egna mål ' + goals.join(', ') : '') + '. Den som slår sitt mål ' + (def.lowerBetter ? '(färre är bättre) ' : '') + 'mest vinner.'
+  };
+}
+// Lage i duellen fran en spelares GSI-varden (rad-format som OpenDota sa samma raknefunktion funkar)
+async function duelScoreLive(d, alias, s) {
+  const def = CHALLENGE_CALIBRATED[d.metric];
+  const bench = await heroBench(s.heroId);
+  const curve = bench && bench[def.bench];
+  if (!curve || !(s.clock > 120)) return null;
+  const row = { duration: s.clock, kills: s.kills, deaths: s.deaths, assists: s.assists, last_hits: s.last_hits, denies: s.denies, gold_per_min: s.gpm, xp_per_min: s.xpm };
+  const v = rateFromRow(def, row);
+  const rk = benchRank(curve.map(x => ({ percentile: x.percentile, value: x.value * def.per })), v);
+  return { actual: roundRate(def, v), score: Math.round((def.lowerBetter ? d.base[alias] - rk : rk - d.base[alias]) * 100) };
 }
 // Utvardera duellen mot OpenDota-matchen. score = percentil i matchen (mot hjaltens kurva) minus egen median.
 async function applyDuelResult(match, odMatch, players) {
@@ -2144,7 +2193,8 @@ async function generateChallengesForMatch(matchId) {
     + '\n\nDRAFT (spelare -> hjalte): ' + JSON.stringify(draft)
     + '\nSTRATEGI (roller och plan): ' + (match.currentStrategy || match.strategy || '').slice(0, 1500)
     + '\n\nSvara ENDAST med JSON, ingen markdown. "text" = kort slagkraftig utmaningstext pa svenska, max 12 ord.' + CHALLENGE_TEXT_RULE
-    + '\n{"challenges":[{"alias":"exakt spelarnamn ur draften","text":"...","metric":"...","op":">=","levels":[n1,n2,n3]}]}';
+    + '\n"pos" = spelarens position 1-5 enligt STRATEGIN (1 carry, 2 mid, 3 offlane, 4 roamer/soft support, 5 hard support).'
+    + '\n{"challenges":[{"alias":"exakt spelarnamn ur draften","pos":1,"text":"...","metric":"...","op":">=","levels":[n1,n2,n3]}]}';
 
   const text = (await callClaude(prompt, 1500)).replace(/```json|```/g, '').trim();
   const jsonStart = text.indexOf('{');
@@ -3167,6 +3217,8 @@ let gsiLastItemCheck = {}; // alias -> timestamp, throttlar JSONBin-lasningar un
 let gsiItemCache = { matchId: null, timingsByAlias: {} };
 let gsiRemindedItems = new Set(); // matchId|alias|itemnamn
 let gsiRemindedChallenges = new Set(); // matchId|alias|start resp. matchId|alias|15min
+let gsiDuelStats = {}; // alias -> senaste GSI-varden {heroId, clock, kills, ...,at} for duellens lagesrapporter
+let gsiDuelReported = new Set(); // matchId|checkpoint
 let gsiTeamBySteamId = {}; // steamid64 -> 'radiant'|'dire', satt av varje GSI-payload; /api/overlay-capture behover veta vilken sida som ar fienden
 // capture-request-flodet (All Pick). done galler hela matchen; per spelare
 // (byAlias) egen throttle+attempts sa ALLA vara spelare i matchen tillfragas
@@ -3556,6 +3608,34 @@ app.post('/api/gsi', async (req, res) => {
           // vid in-game-minut 15. Klockstyrt via GSI sa "start" = faktisk
           // matchstart och "15" = faktisk matchminut, oberoende av fladet. ──
           const clockMin = ((body.map && body.map.clock_time) || 0) / 60;
+          // DUELL: spara spelarens varden; vid varje checkpoint far bada duellanterna laget
+          if (body.player && body.hero && body.hero.id) {
+            gsiDuelStats[alias] = { at: Date.now(), heroId: body.hero.id, clock: (body.map && body.map.clock_time) || 0,
+              kills: body.player.kills || 0, deaths: body.player.deaths || 0, assists: body.player.assists || 0,
+              last_hits: body.player.last_hits || 0, denies: body.player.denies || 0, gpm: body.player.gpm || 0, xpm: body.player.xpm || 0 };
+          }
+          const cp = DUEL_CHECKPOINTS_MIN.filter(c => clockMin >= c).pop();
+          if (cp && !gsiDuelReported.has(liveMatchId + '|' + cp)) {
+            const dMatch = (await readMatches()).find(m => m.id === liveMatchId);
+            const d = dMatch && dMatch.duel;
+            if (d && (alias === d.a || alias === d.b)) {
+              const sa = gsiDuelStats[d.a], sb = gsiDuelStats[d.b];
+              const fresh = s => s && Date.now() - s.at < 90000;
+              if (fresh(sa) && fresh(sb)) {
+                gsiDuelReported.add(liveMatchId + '|' + cp);
+                const ra = await duelScoreLive(d, d.a, sa), rb = await duelScoreLive(d, d.b, sb);
+                if (ra && rb) {
+                  const def = CHALLENGE_CALIBRATED[d.metric];
+                  const ln = (al, r) => al + ' ' + String(r.actual).replace('.', ',') + ' (' + (r.score >= 0 ? '+' : '') + r.score + ' mot sitt mål)';
+                  const lead = Math.abs(ra.score - rb.score) < 1 ? 'Dött lopp!' : ((ra.score > rb.score ? d.a : d.b) + ' leder!');
+                  const body2 = lead + '\n' + ln(d.a, ra) + '\n' + ln(d.b, rb);
+                  const allP = await readPlayers();
+                  [d.a, d.b].forEach(al => { if (tipsEnabled(allP.find(x => x.name === al), 'challengeTipsEnabled')) pushOverlay(al, 'challenge-reminder', 'Duell, minut ' + cp + ' — ' + def.label, body2, 15000); });
+                  console.log('[GSI] Duell-lage min ' + cp + ': ' + body2.replace(/\n/g, ' | '));
+                }
+              }
+            }
+          }
           const startKey = liveMatchId + '|' + alias + '|start';
           const midKey = liveMatchId + '|' + alias + '|15min';
           const needStart = !gsiRemindedChallenges.has(startKey);
