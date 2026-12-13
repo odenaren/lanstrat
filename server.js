@@ -3278,8 +3278,13 @@ async function retimeItemTips(itemsText, draft, players) {
     let cum = 0, last = 0;
     const seen = [];
     const fixed = part.replace(/\*\*([^*]+)\*\*([^\n]*?)\(senast minut (\d+)\)/g, (all, name, mid, aiMin) => {
-      // "Ring of Basilius / Vladimir's Offering" -> forsta alternativet som finns
-      const it = name.split(/\s*\/\s*|\s+eller\s+|\s+or\s+/i).map(n => consts.byName[n.trim().toLowerCase()]).find(Boolean);
+      // "Vanguard → Crimson Guard" -> slutitemet; "Phase Boots eller Boots of Travel" -> billigaste
+      // alternativet; "Eul's Scepter" -> "Eul's Scepter of Divinity" (prefix nar exakt namn saknas)
+      const find = n => { n = n.trim().toLowerCase().replace(/[.:]+$/, ''); if (!n) return null;
+        if (consts.byName[n]) return consts.byName[n];
+        const k = Object.keys(consts.byName).find(x => x.startsWith(n + ' ') || x.startsWith(n + "'")); return k ? consts.byName[k] : null; };
+      const finalPart = name.split(/\s*(?:→|->|=>)\s*/).pop();
+      const it = finalPart.split(/\s*\/\s*|\s+eller\s+|\s+or\s+/i).map(find).filter(x => x && x.cost).sort((x, y) => x.cost - y.cost)[0];
       let minute;
       if (it && it.cost) {
         // Uppgradering av ett tidigare item i planen (t.ex. Vanguard -> Crimson): dra av det redan kopta
