@@ -683,6 +683,21 @@ function parseReservBlock(text, draft, activePlayers) {
   });
   return out;
 }
+// RESERV: tillatna reserver for en spelare = egen pool (vanlig + utmaningspool) minus alla
+// draftval och redan valda reserver. null = fritt val (ignorerad/tom pool) -> ingen lista.
+function reservAllowedNames(alias, draft, chosen, activePlayers) {
+  var norm = function(s){ return String(s||'').toLowerCase().replace(/[^a-z]/g,''); };
+  var p = (activePlayers||[]).find(function(x){ return x.name === alias; });
+  var pIdx = players.indexOf(p);
+  if(!p || ignoreAllPools || ignorePlayerPools.has(pIdx)) return null;
+  var names = (p.heroes || []).map(function(id){ var x = HERO_LIST.find(function(y){ return y.id === id; }); return x ? x.name : null; })
+    .concat((p.challengePool || []).map(function(n){ var x = HERO_LIST.find(function(y){ return norm(y.name) === norm(n); }); return x ? x.name : null; }))
+    .filter(Boolean);
+  if(!names.length) return null;
+  var taken = new Set(Object.keys(draft).map(function(a){ return norm(draft[a]); })
+    .concat(Object.keys(chosen||{}).map(function(a){ return norm(chosen[a]); })));
+  return names.filter(function(n, i){ return names.indexOf(n) === i && !taken.has(norm(n)); });
+}
 // Innehallsord i ett strateginamn (gemener), utan hjaltnamn och smaord — underlag for att
 // forbjuda ord som anvants i nyliga namn ("Kaos", "Krossar", "Vaknar" upprepades i juli-datan)
 var NAME_STOPWORDS = ['och','med','som','for','för','fran','från','till','over','över','under','inte','alla','mot','den','det','när','nar','wild','ett','en','av','pa','på','i','ur','vid','utan'];
@@ -1687,7 +1702,7 @@ async function generateStrategy() {
     + (RESERV_ENABLED ? '\n\nRESERV_JSON_START'
       + '\n{"SPELARNAMN":"Hjaltnamn"}'
       + '\nRESERV_JSON_END'
-      + '\n[RESERV: EN reservhjalte per spelare, ur SAMMA spelares hero pool, som fyller samma roll i planen om forstavalet bannas eller tas. Ingen hjalte fran draften ovan och ingen hjalte tva ganger. Bara hjaltens namn, utan roller inom parentes. Namn inte reservhjaltarna i strategitexten.]' : '')
+      + '\n[RESERV: EN reservhjalte per spelare, ur SAMMA spelares hero pool, som fyller samma roll i planen om forstavalet bannas eller tas. Kontrollera mot DRAFT_JSON du just skrev: reserven far INTE vara nagon spelares draftval (inte heller en lagkamrats hjalte) och ingen hjalte far forekomma tva ganger bland reserverna. Har spelaren ingen annan lamplig hjalte kvar i poolen, valj den narmaste som finns kvar. Bara hjaltens namn, utan roller inom parentes. Namn inte reservhjaltarna i strategitexten.]' : '')
     + '\n\nKAPTENSBRIEFING_START'
     + '\n[MAX 2 korta meningar. Kaptenen laser hogt. Rakna INTE upp vem som spelar vilken hjalte — draften visas redan pa skarmen. Sag planen och vinstvillkoret enkelt. Om sasongsfacitet ger en naturlig vinkel (revanschchans pa en hjalte, pagaende svit) - vav in EN sadan personlig detalj.' + (prevBriefs.length ? ' Ateranvand INTE en personlig detalj eller formulering som redan anvants i dessa senaste briefingar — valj en annan spelare eller hoppa over detaljen: ' + prevBriefs.join(' || ') : '') + ']'
     + '\nKAPTENSBRIEFING_END'
@@ -1742,6 +1757,29 @@ async function generateStrategy() {
     if(archFound) chosenArchetype = archFound;
     // RESERV: reservhjaltar (blocket tas alltid bort ur texten, aven om flaggan ar av)
     var reservDraft = RESERV_ENABLED ? parseReservBlock(text, currentDraft, active) : {};
+    // RESERV: spelare vars reserv stroks (t.ex. redan i draften) far ETT kort extra anrop med en
+    // uttrycklig lista over tillatna hjaltar. Svaret valideras igen; misslyckas det blir reserven tom.
+    if(RESERV_ENABLED) {
+      var reservMissing = Object.keys(currentDraft).map(function(alias){
+        return reservDraft[alias] ? null : { alias: alias, allowed: reservAllowedNames(alias, currentDraft, reservDraft, active) };
+      }).filter(function(x){ return x && x.allowed && x.allowed.length; });
+      if(reservMissing.length) {
+        try {
+          var rr = await fetch('/api/strategy',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({maxTokens:200,
+            prompt:'Dota 2. Valj EN reservhjalte per spelare nedan, som fyller samma roll som spelarens planerade hjalte om den bannas eller tas. Valj ENDAST ur spelarens lista over tillatna hjaltar, och inte samma hjalte for tva spelare.\n'
+              + reservMissing.map(function(x){ return x.alias + ' (planerad: ' + currentDraft[x.alias] + ') - tillatna: ' + x.allowed.join(', '); }).join('\n')
+              + '\nSvara ENDAST med JSON: {"SPELARNAMN":"Hjaltnamn"}'})});
+          var rd = await rr.json();
+          var rj = String(rd.text || '').match(/\{[\s\S]*\}/);
+          if(rj) {
+            var merged = Object.assign(JSON.parse(rj[0]), reservDraft);
+            var fixed = parseReservBlock('RESERV_JSON_START ' + JSON.stringify(merged) + ' RESERV_JSON_END', currentDraft, active);
+            console.log('[RESERV] lagade', reservMissing.map(function(x){ return x.alias; }).join(', '), '->', JSON.stringify(fixed));
+            reservDraft = fixed;
+          }
+        } catch(e) { console.warn('[RESERV] lagning misslyckades', e); }
+      }
+    }
     cleanText = cleanText.replace(/RESERV_JSON_START[\s\S]*?RESERV_JSON_END\s*(\[RESERV:[^\]]*\]\s*)?/,'').trim();
     // Extract captain briefing
     let briefing='';
