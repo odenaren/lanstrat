@@ -13,9 +13,18 @@
   #box.show { opacity:1; transform:translateY(0); }
   #kind { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:#c89b3c; margin-bottom:6px; font-weight:700; }
   #body { font-size:14px; line-height:1.4; white-space:pre-line; }
+  /* Live-rad (alltid synlig, sa liten som mojligt): utmaning + duell, eller bara en prick nar inget pagar */
+  #hud { display:inline-flex; align-items:center; gap:8px; margin-bottom:6px; padding:2px 8px; border-radius:10px;
+    background:rgba(20,20,24,0.72); border:1px solid rgba(200,155,60,0.35); color:#ddd;
+    font:600 12px/18px 'Segoe UI',sans-serif; white-space:nowrap; }
+  #hud .dot { width:7px; height:7px; border-radius:50%; background:#2ecc71; display:inline-block; }
+  #hud .dot.err { background:#e74c3c; }
+  #hud .lv { letter-spacing:1px; color:#2ecc71; }
+  #hud .up { color:#2ecc71; } #hud .down { color:#e74c3c; } #hud .dim { color:#999; }
 </style>
 </head>
 <body>
+<div id="hud"><span class="dot" id="hud-dot"></span><span id="hud-text"></span></div>
 <div id="box"><div id="kind"></div><div id="body"></div></div>
 <script src="config.js"></script>
 <script>
@@ -91,13 +100,47 @@
     }).catch(function(e){ olog('BANLOGG capture FEL: ' + e.message); });
   }
 
+  // Live-raden. hud=null (ingen match/ingen GSI) -> bara pricken: gron = kontakt med servern.
+  function esc(s) { return String(s).replace(/[&<>]/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;' }[c]; }); }
+  function sc(n) { return (n > 0 ? '+' : '') + n; }
+  var lastHudLog = '';
+  // Ingen hud alls = Dota ar inte igang -> dolj raden helt (ingen prick pa skrivbordet).
+  // Fel mot servern visas alltid (rod prick) sa man ser att nagot ar fel.
+  function renderHud(h, ok) {
+    document.getElementById('hud').style.display = (h || !ok) ? '' : 'none';
+    document.getElementById('hud-dot').className = 'dot' + (ok ? '' : ' err');
+    var parts = [];
+    if (h && h.ch) {
+      if (h.ch.later) parts.push('🎯 <span class="dim">efter matchen</span>');
+      else {
+        var dots = ''; for (var i = 0; i < h.ch.max; i++) dots += i < h.ch.level ? '●' : '○';
+        parts.push('🎯 ' + esc(h.ch.v) + '<span class="dim">/' + esc(h.ch.target) + '</span> <span class="lv">' + dots + '</span>');
+      }
+    }
+    if (h && h.duel) {
+      var d = h.duel;
+      if (d.me == null) parts.push(d.shadow ? '👤 <span class="dim">–</span>' : '⚔ <span class="dim">–</span>');
+      else if (d.shadow) parts.push('👤 <span class="' + (d.me > 0 ? 'up' : 'down') + '">' + sc(d.me) + '</span>');
+      else {
+        var cls = d.them == null ? '' : (d.me > d.them ? 'up' : (d.me < d.them ? 'down' : ''));
+        parts.push('⚔ <span class="' + cls + '">' + sc(d.me) + '</span> <span class="dim">' + esc(d.other) + ' ' + (d.them == null ? '?' : sc(d.them)) + '</span>');
+      }
+    }
+    var html = parts.join(' &nbsp;');
+    document.getElementById('hud-text').innerHTML = html;
+    var plain = document.getElementById('hud-text').textContent;
+    if (plain !== lastHudLog) { olog('HUD ' + (plain || '(bara prick)')); lastHudLog = plain; }
+  }
+  renderHud(null, true); // dold tills servern svarar
+
   function poll() {
     var url = overlayUrl();
-    if (!url) return;
+    if (!url) { renderHud(null, true); return; } // Steam ej igang -> Dota ej igang -> dold
     fetch(url, { headers: authHeader() })
       .then(function(r){ if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function(data){
         if (lastPollErr) { olog('Kontakt med servern igen'); lastPollErr = null; }
+        renderHud(data && data.hud, true);
         if (data && data.id && data.id !== lastId) {
           lastId = data.id;
           if (data.kind === 'capture-request') { handleCaptureRequest(); return; }
@@ -105,7 +148,7 @@
           show(data.kind, (data.title ? data.title + '\n' : '') + (data.body || ''), data.showMs);
         }
       })
-      .catch(function(e){ var msg = String(e && e.message || e); if (msg !== lastPollErr) { olog('Poll mot servern FEL: ' + msg); lastPollErr = msg; } });
+      .catch(function(e){ renderHud(null, false); var msg = String(e && e.message || e); if (msg !== lastPollErr) { olog('Poll mot servern FEL: ' + msg); lastPollErr = msg; } });
   }
 
   // Console.log-handelser fran main-processen (se console-tail.js): matchid

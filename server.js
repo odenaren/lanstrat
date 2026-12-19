@@ -1187,7 +1187,7 @@ app.get('/api/overlay/by-steamid/:accountId', async (req, res) => {
     const players = await readPlayers();
     const p = players.find(pl => playerAccountIds(pl).includes(accountId));
     if (!p) return res.json(OVERLAY_EMPTY);
-    res.json(serveOverlay(p.name));
+    res.json(Object.assign({}, serveOverlay(p.name), { hud: currentHud(p.name) }));
   } catch (e) {
     console.error('[overlay/by-steamid]', e.message);
     res.json(OVERLAY_EMPTY); // overlayn visar inget och pollar vidare
@@ -1195,7 +1195,7 @@ app.get('/api/overlay/by-steamid/:accountId', async (req, res) => {
 });
 
 app.get('/api/overlay/:alias', (req, res) => {
-  res.json(serveOverlay(req.params.alias));
+  res.json(Object.assign({}, serveOverlay(req.params.alias), { hud: currentHud(req.params.alias) }));
 });
 app.post('/api/overlay/:alias', (req, res) => {
   res.json(pushOverlay(req.params.alias, req.body.kind || 'test', req.body.title || '', req.body.body || ''));
@@ -3675,6 +3675,57 @@ let gsiRemindedItems = new Set(); // matchId|alias|itemnamn
 let gsiRemindedChallenges = new Set(); // matchId|alias|start resp. matchId|alias|15min
 let gsiDuelStats = {}; // alias -> senaste GSI-varden {heroId, clock, kills, ...,at} for duellens lagesrapporter
 let gsiDuelReported = new Set(); // matchId|checkpoint
+// LIVE-HUD (2026-12-19): en liten rad i overlayn med utmaningens och duellens lage, hela matchen.
+// Raknas i GSI-handlern (max var 5:e s per spelare) och skickas med varje overlay-poll.
+let gsiHud = {}; // alias -> { at, matchId, ch, duel }
+let gsiSeenAt = {}; // alias -> senaste GSI-anrop (Dota igang)
+const HUD_MIN_INTERVAL_MS = 5000, HUD_STALE_MS = 60000;
+function hudRow(s) {
+  return { duration: s.clock, kills: s.kills, deaths: s.deaths, assists: s.assists, last_hits: s.last_hits, denies: s.denies, gold_per_min: s.gpm, xp_per_min: s.xpm };
+}
+async function updateHud(alias, match) {
+  const s = gsiDuelStats[alias];
+  const prev = gsiHud[alias];
+  if (!s || !match) return;
+  if (prev && prev.matchId === match.id && Date.now() - prev.at < HUD_MIN_INTERVAL_MS) return;
+  const hud = { at: Date.now(), matchId: match.id, min: Math.floor((s.clock || 0) / 60), ch: null, duel: null };
+  // Utmaningen: vantat slutvarde i nuvarande takt (tillvaxtkurvan) mot nasta niva
+  const ch = Array.isArray(match.challenges) && match.challenges.find(c => c.alias === alias);
+  const def = ch && CHALLENGE_CALIBRATED[ch.metric];
+  if (ch && def && (def.base ? ['kills', 'deaths', 'assists', 'last_hits', 'denies'].includes(def.base) : true) && Array.isArray(ch.levels) && ch.levels.length) {
+    if (s.clock > 180) {
+      const v = rateFromRow(def, hudRow(s));
+      const g = s.clock >= 300 ? duelGrowthAt(ch.metric, s.clock / 60) : 1;
+      const proj = roundRate(def, v / (g > 0 ? g : 1));
+      const low = ch.op === '<=' || def.lowerBetter;
+      let level = 0;
+      ch.levels.forEach((lv, i) => { if (low ? proj <= lv : proj >= lv) level = i + 1; });
+      const next = ch.levels[Math.min(level, ch.levels.length - 1)];
+      hud.ch = { v: fmtDuel(proj), target: fmtDuel(next), level, max: ch.levels.length, low };
+    } else hud.ch = { v: '–', target: fmtDuel(ch.levels[0]), level: 0, max: ch.levels.length, low: ch.op === '<=' || !!def.lowerBetter };
+  } else if (ch) hud.ch = { later: true }; // matt som GSI inte ser (t.ex. hjalteskada) — avgors efter matchen
+  // Duellen: score = procentenheter over den egna normala nivan (samma som lagesrapporterna)
+  const d = matchDuels(match).find(x => x.a === alias || x.b === alias);
+  if (d && s.clock > 180) {
+    const fresh = x => x && Date.now() - x.at < 90000;
+    const me = await duelScoreLive(d, alias, s).catch(() => null);
+    if (me) {
+      if (d.shadow || !d.b) hud.duel = { shadow: true, me: me.score };
+      else {
+        const other = d.a === alias ? d.b : d.a;
+        const os = fresh(gsiDuelStats[other]) ? await duelScoreLive(d, other, gsiDuelStats[other]).catch(() => null) : null;
+        hud.duel = { other, me: me.score, them: os ? os.score : null };
+      }
+    }
+  } else if (d) hud.duel = { other: d.shadow || !d.b ? null : (d.a === alias ? d.b : d.a), shadow: !!(d.shadow || !d.b), me: null, them: null };
+  gsiHud[alias] = hud;
+}
+function currentHud(alias) {
+  const h = gsiHud[alias];
+  if (h && Date.now() - h.at < HUD_STALE_MS) return h;
+  // Dota igang (GSI har 30 s heartbeat) men ingen pagaende match: bara pricken, sa man ser att allt lever
+  return gsiSeenAt[alias] && Date.now() - gsiSeenAt[alias] < 75000 ? { idle: true } : null;
+}
 let gsiTeamBySteamId = {}; // steamid64 -> 'radiant'|'dire', satt av varje GSI-payload; /api/overlay-capture behover veta vilken sida som ar fienden
 // capture-request-flodet (All Pick). done galler hela matchen; per spelare
 // (byAlias) egen throttle+attempts sa ALLA vara spelare i matchen tillfragas
@@ -3846,6 +3897,7 @@ app.post('/api/gsi', async (req, res) => {
     }
 
     diag.gsi(body.player && body.player.steamid, state, body.map && body.map.matchid);
+    if (gAlias) gsiSeenAt[gAlias] = Date.now(); // live-raden: Dota ar igang -> visa prick aven utan match
 
     // Matchslut -> lanka automatiskt och visa utmaningsutfallen (se autoLinkMatch)
     if (state === 'DOTA_GAMERULES_STATE_POST_GAME' && dotaMid && dotaMid !== '0'
@@ -4074,6 +4126,10 @@ app.post('/api/gsi', async (req, res) => {
             gsiDuelStats[alias] = { at: Date.now(), heroId: body.hero.id, clock: (body.map && body.map.clock_time) || 0,
               kills: body.player.kills || 0, deaths: body.player.deaths || 0, assists: body.player.assists || 0,
               last_hits: body.player.last_hits || 0, denies: body.player.denies || 0, gpm: body.player.gpm || 0, xpm: body.player.xpm || 0 };
+          }
+          if (body.player && body.hero && body.hero.id && !(gsiHud[alias] && gsiHud[alias].matchId === liveId && Date.now() - gsiHud[alias].at < HUD_MIN_INTERVAL_MS)) {
+            const hMatch = (await readMatches()).find(m => m.id === liveId);
+            await updateHud(alias, hMatch).catch(e => console.error('[HUD]', e.message));
           }
           const cp = DUEL_CHECKPOINTS_MIN.filter(c => clockMin >= c).pop();
           if (cp) {
