@@ -177,6 +177,15 @@ räknas inte dubbelt. Inte testat i en riktig match än.
 - Overlayn på Oskars dator startar inte automatiskt (körs från repo-mappen via `overlay/start.bat`).
   Enklast: kör installationsfilen även där.
 
+## Menyer och vyer (2026-12-19)
+- `matchPlayerRows(m, opts)` i index.html är den enda spelarlistan: Nu, Ny strat (även direkt efter
+  generering) och matchvyn. Bild, hjälte, reserv, utmaning + utfall, duell + utfall, itemplan på din rad.
+- Efter länkning visas `match.actualHeroes` (OpenDota) i stället för planen, också i Säsong-listan.
+- Statistikrutans utmaningsutfall läser serverns `challengeResults` (tidigare egen klientberäkning gav 0).
+- Parsningsbevakning i server.js (`watchOpenDotaParses`, var 3:e min): sätter `odParsed`, räknar om
+  utfall när parsningen blir klar och fyller i `actualHeroes` på äldre länkade matcher.
+- Fliken heter "Ny strat"; Omvänd strategi är dold (`#strat-mode-toggle`, koden finns kvar).
+
 ## Pågående: motståndarhjältar utan skärmavläsning
 
 Nuvarande lösning (overlay → skärmdump av topbaren → template matching i `topbar-match.js`) fungerar

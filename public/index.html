@@ -2077,7 +2077,7 @@ function renderStrategyFromMatch(m) {
   }
   var subEl = document.createElement('div');
   subEl.style.cssText = 'color:var(--text-dim);font-size:13px;margin-top:2px';
-  subEl.textContent = 'Spelare: ' + matchPlayers.join(', ');
+  subEl.textContent = 'Spelare: ' + matchPlayers.map(function(p){ return p && p.name ? p.name : p; }).join(', ');
   titleWrap.appendChild(titleEl);
   titleWrap.appendChild(subEl);
   var histBtn = document.createElement('button');
