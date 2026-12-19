@@ -103,7 +103,7 @@
   // Live-raden. hud=null (ingen match/ingen GSI) -> bara pricken: gron = kontakt med servern.
   function esc(s) { return String(s).replace(/[&<>]/g, function(c){ return { '&':'&amp;', '<':'&lt;', '>':'&gt;' }[c]; }); }
   function sc(n) { return (n > 0 ? '+' : '') + n; }
-  var lastHudLog = '';
+  var lastHudShape = null, lastHudLogAt = 0;
   // Ingen hud alls = Dota ar inte igang -> dolj raden helt (ingen prick pa skrivbordet).
   // Fel mot servern visas alltid (rod prick) sa man ser att nagot ar fel.
   function renderHud(h, ok) {
@@ -129,7 +129,9 @@
     var html = parts.join(' &nbsp;');
     document.getElementById('hud-text').innerHTML = html;
     var plain = document.getElementById('hud-text').textContent;
-    if (plain !== lastHudLog) { olog('HUD ' + (plain || '(bara prick)')); lastHudLog = plain; }
+    // Logga nar raden byter karaktar, annars hogst en gang per minut (siffrorna andras var 5:e s)
+    var shape = plain.replace(/[-+]?\d+(,\d+)?/g, '#');
+    if (shape !== lastHudShape || Date.now() - lastHudLogAt > 60000) { olog('HUD ' + (plain || '(bara prick)')); lastHudShape = shape; lastHudLogAt = Date.now(); }
   }
   renderHud(null, true); // dold tills servern svarar
 

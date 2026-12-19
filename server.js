@@ -2769,8 +2769,33 @@ async function watchOpenDotaParses() {
   try {
     const recentCut = Date.now() - 3 * 24 * 3600 * 1000;
     const all = await readMatches();
+    // Vantande lankningar forst: matchslut sags via GSI men OpenDota hade inte matchen an
+    const pendCut = Date.now() - 6 * 3600 * 1000;
+    const pending = all.filter(m => m.pendingOpenDotaId && !m.openDotaMatchId && new Date(m.createdAt).getTime() > pendCut).slice(0, 3);
+    if (pending.length) {
+      const pPlayers = await readPlayers();
+      for (const pm of pending) {
+        const od = await fetchOpenDotaMatch(pm.pendingOpenDotaId);
+        if (!od) continue;
+        const fresh = await readMatches();
+        const match = fresh.find(x => x.id === pm.id);
+        if (!match || match.openDotaMatchId) continue;
+        const sr = await linkMatchToOpenDota(match, od, match.pendingOpenDotaId, pPlayers);
+        if (!sr) { delete match.pendingOpenDotaId; await writeMatches(fresh); continue; }
+        delete match.pendingOpenDotaId;
+        await writeMatches(fresh);
+        console.log('[parse-watch] vantande match ' + match.id + ' lankad till ' + match.openDotaMatchId);
+        const notified = new Set();
+        pushChallengeOutcomes(match, pPlayers, notified);
+        pushDuelOutcome(match, pPlayers, notified);
+        if (!od.version) requestOpenDotaParse(match.openDotaMatchId);
+      }
+    }
+    // Spelare som inte hittades vid lankningen (OpenDota saknar ibland konto-id:n de forsta minuterna, 2026-12-19)
+    const missCut = Date.now() - 6 * 3600 * 1000;
+    const hasMissing = m => new Date(m.createdAt).getTime() > missCut && (m.challengeResults || []).some(r => !r.matched);
     const todo = all.filter(m => m.openDotaMatchId && (
-      (!m.odParsed && !m.challengeResultsParsed && new Date(m.createdAt).getTime() > recentCut) || !m.actualHeroes
+      (!m.odParsed && !m.challengeResultsParsed && new Date(m.createdAt).getTime() > recentCut) || !m.actualHeroes || hasMissing(m)
     )).slice(0, 4);
     if (!todo.length) return;
     const players = await readPlayers();
@@ -2783,7 +2808,9 @@ async function watchOpenDotaParses() {
         const od = await r.json();
         const recent = new Date(m.createdAt).getTime() > recentCut;
         const wasParsed = !!(m.odParsed || m.challengeResultsParsed);
-        updates[m.id] = { od, rerun: recent && !wasParsed && !!od.version };
+        const acc = new Set((od.players || []).map(x => x.account_id).filter(x => x != null));
+        const nowFound = hasMissing(m) && (m.challengeResults || []).some(r => !r.matched && playerAccountIds(players.find(p => p.name === r.alias) || {}).some(id => acc.has(id)));
+        updates[m.id] = { od, rerun: (recent && !wasParsed && !!od.version) || nowFound, nowFound };
         if (recent && !od.version && parseWatchTick % 10 === 1) requestOpenDotaParse(m.openDotaMatchId);
       } catch (e) { console.error('[parse-watch]', m.openDotaMatchId, e.message); }
     }
@@ -2795,10 +2822,17 @@ async function watchOpenDotaParses() {
       if (updates[id].missing) { match.actualHeroes = match.actualHeroes || {}; continue; }
       const { od, rerun } = updates[id];
       if (rerun) {
+        const before = new Set((match.challengeResults || []).filter(r => r.matched).map(r => r.alias));
+        const duelsBefore = new Set((match.duelResults || []).map((r, i) => r && r.matched ? 'duel' + i : null).filter(Boolean));
         await syncActualHeroes(match, od, players).catch(e => console.error('[parse-watch] hjaltar:', e.message));
         if (Array.isArray(match.challenges) && match.challenges.length) applyChallengeResults(match, od, players);
         if (Array.isArray(match.duels) && match.duels.length) await applyDuelResult(match, od, players).catch(e => console.error('[parse-watch] duell:', e.message));
-        console.log('[parse-watch] match ' + match.openDotaMatchId + ' parsad — resultat omraknade');
+        console.log('[parse-watch] match ' + match.openDotaMatchId + (updates[id].nowFound ? ' — saknade spelare hittade' : ' parsad') + ' — resultat omraknade');
+        if (updates[id].nowFound) {
+          // Notis bara till dem som inte fick nagot forut (duellerna avgors forst nu om nagon saknades)
+          pushChallengeOutcomes(match, players, before);
+          pushDuelOutcome(match, players, duelsBefore);
+        }
       } else {
         await recordActualHeroes(match, od, players).catch(() => {});
       }
@@ -3185,10 +3219,14 @@ async function autoLinkMatch(matchId, odId, steamid64) {
   if (!(alias in (match.currentDraft || match.draft || {}))) { console.log('[auto-lank] Hoppar over — ' + alias + ' finns inte i planen for ' + matchId); return; }
   if (match.openDotaMatchId && String(match.openDotaMatchId) !== String(odId)) { console.log('[auto-lank] Hoppar over — ' + matchId + ' ar redan lankad till ' + match.openDotaMatchId); return; }
   console.log('[auto-lank] Matchslut for ' + matchId + ' (OpenDota ' + odId + ') via ' + alias + ' — hamtar');
+  if (!match.openDotaMatchId && String(match.pendingOpenDotaId || '') !== String(odId)) {
+    match.pendingOpenDotaId = String(odId); // parsningsbevakningen lankar den om OpenDota ar sen (eller servern startas om)
+    await writeMatches(matches).catch(e => console.error('[auto-lank] kunde inte spara vantande id:', e.message));
+  }
 
   let od = null;
-  for (let i = 0; i < AUTO_LINK_BASIC_TRIES && !od; i++) { od = await fetchOpenDotaMatch(odId); if (!od) await sleepMs(15000); }
-  if (!od) { console.log('[auto-lank] Gav upp — OpenDota hade inte ' + odId + ' efter 10 min'); return; }
+  for (let i = 0; i < AUTO_LINK_BASIC_TRIES + 35 && !od; i++) { od = await fetchOpenDotaMatch(odId); if (!od) await sleepMs(i < AUTO_LINK_BASIC_TRIES ? 15000 : 60000); }
+  if (!od) { console.log('[auto-lank] Gav upp — OpenDota hade inte ' + odId + ' efter 45 min (parsningsbevakningen forsoker vidare)'); return; }
 
   const players = await readPlayers();
   const notified = new Set();
@@ -3669,7 +3707,9 @@ async function finalizeGsiAwards(matchId) {
   if (!awards.length) return;
   const txt = awards.map(a => a.title + ': ' + a.alias + ' (' + a.text + ')').join('\n');
   const players = await readPlayers();
-  Object.keys(stats).forEach(al => { if (tipsEnabled(players.find(x => x.name === al), 'challengeTipsEnabled')) pushOverlay(al, 'awards', 'Matchens priser', txt, 30000); });
+  // Overlay-notisen avstangd 2026-12-19 (Oskar: ingen nytta an). Priserna sparas fortfarande pa matchen.
+  const AWARDS_NOTICE = false;
+  if (AWARDS_NOTICE) Object.keys(stats).forEach(al => { if (tipsEnabled(players.find(x => x.name === al), 'challengeTipsEnabled')) pushOverlay(al, 'awards', 'Matchens priser', txt, 30000); });
 }
 let gsiRemindedItems = new Set(); // matchId|alias|itemnamn
 let gsiRemindedChallenges = new Set(); // matchId|alias|start resp. matchId|alias|15min
@@ -3700,9 +3740,9 @@ async function updateHud(alias, match) {
       const low = ch.op === '<=' || def.lowerBetter;
       let level = 0;
       ch.levels.forEach((lv, i) => { if (low ? proj <= lv : proj >= lv) level = i + 1; });
-      const next = ch.levels[Math.min(level, ch.levels.length - 1)];
-      hud.ch = { v: fmtDuel(proj), target: fmtDuel(next), level, max: ch.levels.length, low };
-    } else hud.ch = { v: '–', target: fmtDuel(ch.levels[0]), level: 0, max: ch.levels.length, low: ch.op === '<=' || !!def.lowerBetter };
+      const next = level >= ch.levels.length ? null : ch.levels[level];
+      hud.ch = { v: fmtDuel(proj), target: next == null ? '✓' : (low ? '≤' : '') + fmtDuel(next), level, max: ch.levels.length, low };
+    } else hud.ch = { v: '–', target: ((ch.op === '<=' || def.lowerBetter) ? '≤' : '') + fmtDuel(ch.levels[0]), level: 0, max: ch.levels.length, low: ch.op === '<=' || !!def.lowerBetter };
   } else if (ch) hud.ch = { later: true }; // matt som GSI inte ser (t.ex. hjalteskada) — avgors efter matchen
   // Duellen: score = procentenheter over den egna normala nivan (samma som lagesrapporterna)
   const d = matchDuels(match).find(x => x.a === alias || x.b === alias);
