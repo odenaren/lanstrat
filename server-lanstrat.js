@@ -2757,6 +2757,59 @@ async function scanForMissedMatches() {
     if (added) console.log('[auto-scan] ' + added + ' ny(a) ligamatch(er) tillagda');
   } catch (e) { console.error('[auto-scan] fel:', e.message); }
 }
+// ── PARSNINGSBEVAKNING ──────────────────────────────────────
+// Var 3:e minut: lankade matcher som annu inte ar parsade (senaste 3 dygnen) kollas mot
+// OpenDota. Nar parsningen ar klar raknas utmaningar/dueller om och odParsed satts, sa
+// "Vantar pa parsning" byts till "Parsning klar" utan att nagon behover oppna matchen.
+// Aldre lankade matcher utan actualHeroes fylls i (bara hjaltarna, inget raknas om).
+let parseWatchBusy = false, parseWatchTick = 0;
+async function watchOpenDotaParses() {
+  if (parseWatchBusy) return;
+  parseWatchBusy = true; parseWatchTick++;
+  try {
+    const recentCut = Date.now() - 3 * 24 * 3600 * 1000;
+    const all = await readMatches();
+    const todo = all.filter(m => m.openDotaMatchId && (
+      (!m.odParsed && !m.challengeResultsParsed && new Date(m.createdAt).getTime() > recentCut) || !m.actualHeroes
+    )).slice(0, 4);
+    if (!todo.length) return;
+    const players = await readPlayers();
+    const updates = {};
+    for (const m of todo) {
+      try {
+        const r = await fetch('https://api.opendota.com/api/matches/' + m.openDotaMatchId);
+        if (r.status === 404) { updates[m.id] = { missing: true }; continue; }
+        if (!r.ok) continue;
+        const od = await r.json();
+        const recent = new Date(m.createdAt).getTime() > recentCut;
+        const wasParsed = !!(m.odParsed || m.challengeResultsParsed);
+        updates[m.id] = { od, rerun: recent && !wasParsed && !!od.version };
+        if (recent && !od.version && parseWatchTick % 10 === 1) requestOpenDotaParse(m.openDotaMatchId);
+      } catch (e) { console.error('[parse-watch]', m.openDotaMatchId, e.message); }
+    }
+    if (!Object.keys(updates).length) return;
+    const matches = await readMatches(); // farsk lasning precis fore skrivning
+    for (const id of Object.keys(updates)) {
+      const match = matches.find(x => x.id === id);
+      if (!match) continue;
+      if (updates[id].missing) { match.actualHeroes = match.actualHeroes || {}; continue; }
+      const { od, rerun } = updates[id];
+      if (rerun) {
+        await syncActualHeroes(match, od, players).catch(e => console.error('[parse-watch] hjaltar:', e.message));
+        if (Array.isArray(match.challenges) && match.challenges.length) applyChallengeResults(match, od, players);
+        if (Array.isArray(match.duels) && match.duels.length) await applyDuelResult(match, od, players).catch(e => console.error('[parse-watch] duell:', e.message));
+        console.log('[parse-watch] match ' + match.openDotaMatchId + ' parsad — resultat omraknade');
+      } else {
+        await recordActualHeroes(match, od, players).catch(() => {});
+      }
+    }
+    await writeMatches(matches);
+  } catch (e) { console.error('[parse-watch] fel:', e.message); }
+  finally { parseWatchBusy = false; }
+}
+setInterval(() => { watchOpenDotaParses(); }, 3 * 60 * 1000);
+setTimeout(() => { watchOpenDotaParses(); }, 60 * 1000);
+
 setInterval(() => {
   if (new Date().getHours() === 3) scanForMissedMatches().catch(e => console.error('[auto-scan]', e.message));
 }, 30 * 60 * 1000);
@@ -3029,7 +3082,23 @@ async function linkMatchToOpenDota(match, odMatch, openDotaMatchId, players) {
 // utmaningens nivaer (samma matt och slagord) och duellens normala niva for den faktiska
 // hjalten INNAN utfallet raknas — annars bedoms t.ex. en Luna mot en Abaddons nivaer.
 // Idempotent: redan uppdaterade spelare (via GSI eller tidigare korning) hoppas over.
+// Faktiska hjaltar per spelare enligt OpenDota (for resultatsidor) + om matchen ar parsad.
+async function recordActualHeroes(match, odMatch, players) {
+  const names = await studioHeroes();
+  const odByAccount = {};
+  (odMatch.players || []).forEach(p => { if (p.account_id != null) odByAccount[p.account_id] = p; });
+  const aliases = new Set((match.players || []).map(p => p.name).concat(Object.keys(match.currentDraft || match.draft || {})));
+  const actual = {};
+  aliases.forEach(alias => {
+    const row = playerAccountIds(players.find(p => p.name === alias) || {}).map(id => odByAccount[id]).find(Boolean);
+    if (row && names[row.hero_id]) actual[alias] = names[row.hero_id];
+  });
+  match.actualHeroes = actual; // tomt objekt = kollat, inga publika profiler
+  match.odParsed = !!odMatch.version;
+}
+
 async function syncActualHeroes(match, odMatch, players) {
+  await recordActualHeroes(match, odMatch, players).catch(e => console.error('[Lankning] actualHeroes:', e.message));
   const draft = match.currentDraft || match.draft || {};
   if (!Object.keys(draft).length) return;
   const names = await studioHeroes();

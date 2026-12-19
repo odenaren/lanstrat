@@ -228,7 +228,7 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
   <div class="nav-brand" onclick="showPage('now')" style="cursor:pointer;display:flex;flex-direction:column;line-height:1;gap:2px;flex-shrink:0"><div style="font-family:Rajdhani,sans-serif;font-size:26px;font-weight:700;color:var(--gold);letter-spacing:.15em">DREAMHACK SKYRUP</div><div style="font-family:Rajdhani,sans-serif;font-size:10px;font-weight:500;color:var(--text-dim);letter-spacing:.2em;text-transform:uppercase">The Playbook</div></div>
   <div class="nav-tabs">
     <button class="nav-tab active" onclick="showPage('now')">Nu</button>
-    <button class="nav-tab" onclick="showPage('match')">Strats</button>
+    <button class="nav-tab" onclick="showPage('match')">Ny strat</button>
     <button class="nav-tab" onclick="showPage('season')">Säsong</button>
     <button class="nav-tab" onclick="showPage('league')">Liga</button>
     <button class="nav-tab" onclick="showPage('home')">Trupp</button>
@@ -288,8 +288,8 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
 
 <!-- MATCH -->
 <div id="page-match" class="page">
-  <div class="page-header"><h2>Matchstrategi</h2><p style="color:var(--text-dim);font-size:14px">Ett ställe för att göra en plan — välj läge</p></div>
-  <div class="strat-mode">
+  <div class="page-header"><h2>Matchstrategi</h2><p style="color:var(--text-dim);font-size:14px">Välj spelarna som spelar och generera en plan</p></div>
+  <div class="strat-mode" id="strat-mode-toggle" style="display:none">
     <button id="stratmode-fwd" class="strat-mode-btn active" onclick="setStratMode('fwd')">📋 Draftplan <span>du väljer laget</span></button>
     <button id="stratmode-rev" class="strat-mode-btn" onclick="setStratMode('rev')">↩ Omvänd <span>draften läses live</span></button>
   </div>
@@ -815,7 +815,7 @@ function showPage(id) {
   document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
   document.getElementById('page-'+id).classList.add('active');
   document.querySelectorAll('.nav-tab').forEach(t=>{
-    const map={now:'nu',home:'trupp',match:'strats',season:'säsong',league:'liga',admin:'admin'};
+    const map={now:'nu',home:'trupp',match:'ny strat',season:'säsong',league:'liga',admin:'admin'};
     if(t.textContent.trim().toLowerCase()===map[id]) t.classList.add('active');
   });
   if(id==='now') loadNow();
@@ -2019,21 +2019,19 @@ async function generateStrategy() {
       await new Promise(function(r){ setTimeout(r, 1800); });
     }
 
-    // STEG 3: Visa hela strategin
-    var stratDiv = document.createElement('div');
-    stratDiv.className = 'strategy-raw';
-    stratDiv.style.opacity = '0';
-    stratDiv.innerHTML = mdToHtml(cleanText);
-    areaDiv.appendChild(stratDiv);
-
-    areaDiv.style.opacity = '0';
-    area.replaceChildren(areaDiv);
-    areaDiv.style.transition = 'opacity .5s ease';
-    setTimeout(function(){
-      areaDiv.style.opacity = '1';
-      stratDiv.style.transition = 'opacity .5s ease';
-      stratDiv.style.opacity = '1';
-    }, 20);
+    // STEG 3: Visa hela strategin — samma vy som Strats/Nu/matchvyn (renderStrategyFromMatch)
+    try {
+      var savedM = await apiFetch('/matches/' + currentMatchId);
+      renderStrategyFromMatch(savedM);
+    } catch(e) {
+      var stratDiv = document.createElement('div');
+      stratDiv.className = 'strategy-raw';
+      stratDiv.innerHTML = mdToHtml(cleanText);
+      areaDiv.appendChild(stratDiv);
+      area.replaceChildren(areaDiv);
+    }
+    var areaFade = area.firstChild;
+    if(areaFade) { areaFade.style.opacity = '0'; areaFade.style.transition = 'opacity .5s ease'; setTimeout(function(){ areaFade.style.opacity = '1'; }, 20); }
 
     _pollGenerating = false;
     window._locallyGenerating = false;
@@ -2091,54 +2089,15 @@ function renderStrategyFromMatch(m) {
   areaDiv.appendChild(headerRow);
 
   // Briefing
-  if(briefing) {
-    var briefDiv = document.createElement('div');
-    briefDiv.style.cssText = 'background:rgba(44,224,224,.08);border:1px solid var(--gold-dim);border-radius:6px;padding:18px 20px;margin-bottom:20px';
-    var briefTitle = document.createElement('div');
-    briefTitle.style.cssText = 'font-family:Rajdhani,sans-serif;font-size:13px;font-weight:700;text-transform:uppercase;letter-spacing:.1em;color:var(--gold);margin-bottom:10px';
-    briefTitle.textContent = 'Kaptensbriefing - las hogt for laget';
-    var briefText = document.createElement('div');
-    briefText.style.cssText = 'font-size:15px;line-height:1.8;color:var(--text)';
-    briefText.innerHTML = briefing.split('\n').join('<br>');
-    briefDiv.appendChild(briefTitle);
-    briefDiv.appendChild(briefText);
-    areaDiv.appendChild(briefDiv);
-  }
+  if(briefing) areaDiv.appendChild(matchBriefingBox(briefing));
 
-  // Draft portraits
-  var portraitRow = document.createElement('div');
-  portraitRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;margin-bottom:20px';
-  Object.entries(draft).forEach(function(entry) {
-    var playerName = entry[0], heroName = entry[1];
-    var h = heroName ? HERO_LIST.find(function(x){ return x.name===heroName; }) : null;
-    var img = h ? heroImg(h.id) : null;
-    var pWrap = document.createElement('div');
-    pWrap.style.cssText = 'text-align:center;width:72px';
-    var imgBox = document.createElement('div');
-    imgBox.style.cssText = 'width:72px;height:40px;border-radius:4px;overflow:hidden;background:var(--surface2);border:1px solid var(--border)';
-    if(img) {
-      var imgEl = document.createElement('img');
-      imgEl.src = img;
-      imgEl.style.cssText = 'width:100%;height:100%;object-fit:cover;object-position:center top';
-      imgBox.appendChild(imgEl);
-    } else {
-      var fallback = document.createElement('div');
-      fallback.style.cssText = 'display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-dim);font-size:18px';
-      fallback.textContent = h ? ATTR_ICONS[h.attr] : '?';
-      imgBox.appendChild(fallback);
-    }
-    var heroNameEl = document.createElement('div');
-    heroNameEl.style.cssText = 'font-size:10px;color:var(--gold);font-weight:600;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-    heroNameEl.textContent = heroName || '?';
-    var playerNameEl = document.createElement('div');
-    playerNameEl.style.cssText = 'font-size:9px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-    playerNameEl.textContent = playerName;
-    pWrap.appendChild(imgBox);
-    pWrap.appendChild(heroNameEl);
-    pWrap.appendChild(playerNameEl);
-    portraitRow.appendChild(pWrap);
-  });
-  areaDiv.appendChild(portraitRow);
+  // Spelarrader — samma som Nu-sidan och matchvyn
+  areaDiv.appendChild(matchPlayerRows(m, { me: nowMe() }));
+  var openBtnRow = document.createElement('div');
+  openBtnRow.style.cssText = 'display:flex;gap:8px;margin-bottom:18px';
+  var ob1 = document.createElement('button'); ob1.className = 'btn btn-gold'; ob1.textContent = 'Öppna matchvy'; ob1.onclick = function(){ openDetail(m.id); };
+  var ob2 = document.createElement('button'); ob2.className = 'btn btn-ghost'; ob2.textContent = 'Visa på TV'; ob2.onclick = function(){ replayOnTv(m.id); };
+  openBtnRow.appendChild(ob1); openBtnRow.appendChild(ob2); areaDiv.appendChild(openBtnRow);
 
   // Strategy text
   var stratDiv = document.createElement('div');
@@ -2148,6 +2107,14 @@ function renderStrategyFromMatch(m) {
 
   area.innerHTML = '';
   area.appendChild(areaDiv);
+  // Utmaningar/dueller skapas av servern strax efter att matchen sparats -> rita om nar de finns
+  if(!(m.challenges || []).length && !m.openDotaMatchId && (m._rowTries || 0) < 8) {
+    var tries = (m._rowTries || 0) + 1;
+    setTimeout(function(){
+      if(currentMatchId !== m.id || !document.getElementById('page-match').classList.contains('active')) return;
+      apiFetch('/matches/' + m.id).then(function(fm){ if(fm){ fm._rowTries = tries; renderStrategyFromMatch(fm); } }).catch(function(){});
+    }, 5000);
+  }
 }
 
 // ===================== POLLING =====================
@@ -2276,6 +2243,111 @@ function nowDuelLine(m, alias){
     return txt;
   }
   return '';
+}
+
+// ===================== GEMENSAM SPELARLISTA (2026-12-19) =====================
+// Samma rader overallt dar en strat visas (Nu, efter generering, matchvyn): bild, hjalte,
+// reserv, utmaning (+ utfall), duell (+ utfall), itemplan pa "din" rad.
+// Efter matchen visas hjalten man FAKTISKT spelade (actualHeroes fran OpenDota).
+function matchHeroFor(m, alias){
+  var actual = m && m.actualHeroes ? m.actualHeroes[alias] : null;
+  var planned = ((m && (m.currentDraft || m.draft)) || {})[alias] || null;
+  return { hero: actual || planned, planned: planned, actual: actual };
+}
+function matchRowAliases(m){
+  var d = (m && (m.currentDraft || m.draft)) || {};
+  var list = Object.keys(d);
+  (m.players || []).forEach(function(p){
+    var n = p && p.name ? p.name : p;
+    if(n && list.indexOf(n) < 0 && (!Object.keys(d).length || (m.actualHeroes && m.actualHeroes[n]))) list.push(n);
+  });
+  return list;
+}
+function matchChallengeResultText(m, alias){
+  var r = (m.challengeResults || []).find(function(x){ return x && x.alias === alias; });
+  if(!r || !r.matched) return '';
+  var v = r.actual == null ? '' : ' (' + String(Math.round(r.actual * 10) / 10).replace('.', ',') + ')';
+  return r.level > 0 ? ' — ✔ klarad nivå ' + r.level + ' av ' + (r.maxLevel || 3) + v : ' — ✖ inte klarad' + v;
+}
+function matchPlayerRows(m, opts){
+  opts = opts || {};
+  var me = opts.me || '';
+  var chByAlias = {};
+  (m.challenges || []).forEach(function(ch){ if(ch && ch.alias) chByAlias[ch.alias] = ch; });
+  var aliases = matchRowAliases(m);
+  if(me && aliases.indexOf(me) > 0) { aliases.splice(aliases.indexOf(me), 1); aliases.unshift(me); }
+  var list = document.createElement('div');
+  list.className = 'match-player-rows';
+  list.style.cssText = 'display:grid;gap:8px;margin-bottom:16px';
+  aliases.forEach(function(alias){
+    var isMe = alias === me;
+    var hp = matchHeroFor(m, alias);
+    var banned = !!(opts.banned && hp.hero && !hp.actual && opts.banned.has(hp.hero));
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border-radius:6px;background:' + (isMe ? 'rgba(44,224,224,.07)' : 'var(--surface)') + ';border:1px solid ' + (isMe ? 'var(--gold)' : 'var(--border)');
+    var pic = nowPortrait(hp.hero, 72, 40);
+    if(banned) { pic.style.borderColor = '#e74c3c'; var im = pic.querySelector('img'); if(im) im.style.filter = 'grayscale(1) brightness(0.4)'; }
+    if(opts.onPortraitClick && hp.hero) { pic.style.cursor = 'pointer'; pic.title = 'Klicka för att markera som bannlyst'; pic.onclick = function(){ opts.onPortraitClick(hp.hero); }; }
+    row.appendChild(pic);
+    var info = document.createElement('div');
+    info.style.cssText = 'flex:1;min-width:0';
+    var l1 = document.createElement('div');
+    l1.style.cssText = 'display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px';
+    var who = document.createElement('span');
+    who.style.cssText = 'font-weight:700;font-size:15px;color:' + (isMe ? 'var(--gold)' : 'var(--text)');
+    who.textContent = alias + (isMe ? ' (du)' : '');
+    var hero = document.createElement('span');
+    hero.style.cssText = 'font-family:var(--mono);font-size:13px;color:' + (banned ? '#e74c3c' : 'var(--text)');
+    hero.textContent = (hp.hero || '—') + (banned ? ' (bannad)' : '');
+    l1.appendChild(who); l1.appendChild(hero);
+    var sub = '';
+    if(hp.actual && hp.planned && hp.actual !== hp.planned) sub = 'planen: ' + hp.planned;
+    else if(!hp.actual) {
+      var rsv = RESERV_ENABLED && m.backups ? m.backups[alias] : null;
+      if(rsv && rsv !== hp.hero) sub = 'reserv: ' + rsv;
+    }
+    if(sub) { var sEl = document.createElement('span'); sEl.style.cssText = 'font-size:11px;color:var(--text-dim)'; sEl.textContent = sub; l1.appendChild(sEl); }
+    info.appendChild(l1);
+    var ch = chByAlias[alias];
+    if(ch) {
+      var cl = document.createElement('div');
+      cl.style.cssText = 'font-size:13px;color:#c39bd3;margin-top:4px;line-height:1.4';
+      cl.textContent = '🎯 ' + ch.text + (ch.format === 'revansch' ? ' (revansch)' : '') + matchChallengeResultText(m, alias);
+      info.appendChild(cl);
+      if(challengeLevelsOf(ch).length > 1) {
+        var lv = document.createElement('div');
+        lv.style.cssText = 'font-size:11px;color:var(--text-dim);margin-top:1px';
+        lv.textContent = challengeLevelLine(ch);
+        info.appendChild(lv);
+      }
+    }
+    var dl = nowDuelLine(m, alias);
+    if(dl) {
+      var dEl = document.createElement('div');
+      dEl.style.cssText = 'font-size:12px;color:#e0a030;margin-top:4px;line-height:1.4';
+      dEl.textContent = dl;
+      info.appendChild(dEl);
+    }
+    if(isMe) {
+      var plan = nowItemPlan(m.items, alias);
+      if(plan.length) {
+        var ip = document.createElement('div');
+        ip.style.cssText = 'font-size:12px;color:var(--text);margin-top:6px';
+        ip.textContent = '🛒 ' + plan.join(' → ');
+        info.appendChild(ip);
+      }
+    }
+    row.appendChild(info);
+    list.appendChild(row);
+  });
+  return list;
+}
+// Briefingrutan, samma overallt
+function matchBriefingBox(text){
+  var b = document.createElement('div');
+  b.style.cssText = 'background:rgba(44,224,224,.08);border:1px solid var(--gold-dim);border-radius:6px;padding:12px 16px;margin-bottom:14px;font-size:14px;line-height:1.6;color:var(--text)';
+  b.textContent = text;
+  return b;
 }
 
 async function loadNow() {
@@ -2429,78 +2501,8 @@ async function loadNow() {
   card.appendChild(head);
 
   // Briefing (max tva meningar sedan 2026-12-12)
-  if(cur.briefing) {
-    var bDiv = document.createElement('div');
-    bDiv.style.cssText = 'background:rgba(44,224,224,.08);border:1px solid var(--gold-dim);border-radius:6px;padding:12px 16px;margin-bottom:14px;font-size:14px;line-height:1.6;color:var(--text)';
-    bDiv.textContent = cur.briefing;
-    card.appendChild(bDiv);
-  }
-
-  // En rad per spelare: bild, hjalte, reserv, utmaning (+ itemplan pa din rad). Du forst.
-  var chByAlias = {};
-  (cur.challenges || []).forEach(function(ch){ if(ch && ch.alias) chByAlias[ch.alias] = ch; });
-  var aliases = Object.keys(draft);
-  if(me && aliases.indexOf(me) > 0) { aliases.splice(aliases.indexOf(me), 1); aliases.unshift(me); }
-  var list = document.createElement('div');
-  list.style.cssText = 'display:grid;gap:8px;margin-bottom:16px';
-  aliases.forEach(function(alias){
-    var isMe = alias === me;
-    var row = document.createElement('div');
-    row.style.cssText = 'display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border-radius:6px;background:' + (isMe ? 'rgba(44,224,224,.07)' : 'var(--surface)') + ';border:1px solid ' + (isMe ? 'var(--gold)' : 'var(--border)');
-    row.appendChild(nowPortrait(draft[alias], 72, 40));
-    var info = document.createElement('div');
-    info.style.cssText = 'flex:1;min-width:0';
-    var l1 = document.createElement('div');
-    l1.style.cssText = 'display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px';
-    var who = document.createElement('span');
-    who.style.cssText = 'font-weight:700;font-size:15px;color:' + (isMe ? 'var(--gold)' : 'var(--text)');
-    who.textContent = alias + (isMe ? ' (du)' : '');
-    var hero = document.createElement('span');
-    hero.style.cssText = 'font-family:var(--mono);font-size:13px;color:var(--text)';
-    hero.textContent = draft[alias] || '—';
-    l1.appendChild(who); l1.appendChild(hero);
-    // RESERV: visa reservhjalten (inte om den redan blivit spelarens hjalte)
-    var rsv = RESERV_ENABLED && cur.backups ? cur.backups[alias] : null;
-    if(rsv && rsv !== draft[alias]) {
-      var rsvEl = document.createElement('span');
-      rsvEl.style.cssText = 'font-size:11px;color:var(--text-dim)';
-      rsvEl.textContent = 'reserv: ' + rsv;
-      l1.appendChild(rsvEl);
-    }
-    info.appendChild(l1);
-    var ch = chByAlias[alias];
-    if(ch) {
-      var cl = document.createElement('div');
-      cl.style.cssText = 'font-size:13px;color:#c39bd3;margin-top:4px;line-height:1.4';
-      cl.textContent = '🎯 ' + ch.text + (ch.format === 'revansch' ? ' (revansch)' : '');
-      info.appendChild(cl);
-      if(challengeLevelsOf(ch).length > 1) {
-        var lv = document.createElement('div');
-        lv.style.cssText = 'font-size:11px;color:var(--text-dim);margin-top:1px';
-        lv.textContent = challengeLevelLine(ch);
-        info.appendChild(lv);
-      }
-    }
-    var dl = nowDuelLine(cur, alias);
-    if(dl) {
-      var dEl = document.createElement('div');
-      dEl.style.cssText = 'font-size:12px;color:#e0a030;margin-top:4px;line-height:1.4';
-      dEl.textContent = dl;
-      info.appendChild(dEl);
-    }
-    if(isMe) {
-      var plan = nowItemPlan(cur.items, alias);
-      if(plan.length) {
-        var ip = document.createElement('div');
-        ip.style.cssText = 'font-size:12px;color:var(--text);margin-top:6px';
-        ip.textContent = '🛒 ' + plan.join(' → ');
-        info.appendChild(ip);
-      }
-    }
-    row.appendChild(info);
-    list.appendChild(row);
-  });
-  card.appendChild(list);
+  if(cur.briefing) card.appendChild(matchBriefingBox(cur.briefing));
+  card.appendChild(matchPlayerRows(cur, { me: me }));
 
   var qa = document.createElement('div');
   qa.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px';
@@ -2620,8 +2622,8 @@ async function loadHistory() {
     // speglar od.version fran senaste kollen (satt vid lankning/refresh-challenges)
     var parsedBadge='';
     if(m.openDotaMatchId){
-      var isParsed=!!m.challengeResultsParsed;
-      parsedBadge='<span class="match-entry-badge" title="Om OpenDota hunnit fardigparsa matchen (wards, stuns, item-kop m.m.)" style="background:'+(isParsed?'rgba(39,174,96,.15)':'rgba(224,160,48,.12)')+';border:1px solid '+(isParsed?'#27ae6055':'#e0a03066')+';color:'+(isParsed?'#2ecc71':'#e0a030')+'">'+(isParsed?'Parsad':'Väntar på parsning')+'</span>';
+      var isParsed=!!(m.odParsed||m.challengeResultsParsed);
+      parsedBadge='<span class="match-entry-badge" title="Om OpenDota hunnit fardigparsa matchen (wards, stuns, item-kop m.m.)" style="background:'+(isParsed?'rgba(39,174,96,.15)':'rgba(224,160,48,.12)')+';border:1px solid '+(isParsed?'#27ae6055':'#e0a03066')+';color:'+(isParsed?'#2ecc71':'#e0a030')+'">'+(isParsed?'Parsning klar':'Väntar på parsning')+'</span>';
     }
     // Lankad till riktig OpenDota-match => visa verifierat resultat istallet for manuella knappar
     var resultCell;
@@ -2645,7 +2647,7 @@ async function loadHistory() {
         <div class="match-entry-players">${playerNames}</div>
         ${m.name?`<div style="font-size:12px;font-family:Rajdhani,sans-serif;font-weight:600;letter-spacing:.05em;text-transform:uppercase;margin-top:2px"><span style="color:${m.wildcard?'#9b59b6':'var(--gold)'}">${m.name}</span>${m.wildcard?' <span style="font-size:10px;background:rgba(155,89,182,.2);border:1px solid #8e44ad88;color:#9b59b6;padding:1px 6px;border-radius:3px;vertical-align:middle">🎲 WILD</span>':''}${m.mode==='pub'?' <span title="Genererad omvänt: draften var redan låst, strategin skrevs för den" style="font-size:10px;background:rgba(230,126,34,.15);border:1px solid #e67e2288;color:#e67e22;padding:1px 6px;border-radius:3px;vertical-align:middle">↩ OMVÄND</span>':''}${autoBadge} ${m.style&&m.style!=='standard'?'<span style="font-size:10px;background:rgba(44,224,224,.08);border:1px solid var(--gold-dim);color:var(--gold);padding:1px 6px;border-radius:3px;vertical-align:middle">'+m.style+'</span>':''}</div>`:""}
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${(m.players||[]).map(p=>{
-          const hero=(m.draft||{})[p.name];
+          const hero=matchHeroFor(m,p.name).hero;
           const img=hero?heroImgByName(hero):null;
           var imgHtml2 = img ? '<img src="'+img+'" style="width:100%;height:100%;object-fit:cover;object-position:center top" loading="lazy">' : '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-dim);font-size:11px">?</div>';
           return '<div style="text-align:center;width:44px"><div style="width:44px;height:25px;border-radius:3px;overflow:hidden;background:var(--surface2);border:1px solid var(--border)">'+imgHtml2+'</div><div style="font-size:9px;color:var(--text-dim);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'+p.name+'</div></div>';
@@ -3277,62 +3279,21 @@ async function openDetail(id) {
 
   // Notes and briefing html
   var notesHtml = m.captainNotes ? '<div style="background:var(--surface2);border:1px solid var(--border);border-radius:4px;padding:12px 14px;margin-bottom:16px"><div style="font-size:11px;font-weight:600;text-transform:uppercase;color:var(--text-dim);margin-bottom:5px">Kaptenens instruktioner</div><div style="font-size:13px;color:var(--text)">'+escCh(m.captainNotes)+'</div></div>' : '';
-  var briefingHtml = m.briefing ? '<div style="background:rgba(44,224,224,.08);border:1px solid var(--gold-dim);border-radius:6px;padding:18px 20px;margin-bottom:20px"><div style="font-family:Rajdhani,sans-serif;font-size:13px;font-weight:700;text-transform:uppercase;color:var(--gold);margin-bottom:10px">Kaptensbriefing</div><div style="font-size:15px;line-height:1.8;color:var(--text)">'+m.briefing.split('\n').join('<br>')+'</div></div>' : '';
+  var briefingHtml = '';
 
-  // Build draft portraits
-  var draftContainer = document.createElement('div');
-  draftContainer.style.cssText = 'margin-bottom:20px';
-  var draftLabel = document.createElement('div');
-  draftLabel.style.cssText = 'font-family:Rajdhani,sans-serif;font-size:12px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.08em;margin-bottom:8px';
-  draftLabel.textContent = 'Klicka hjälte för att markera som bannlyst';
-  var draftRow = document.createElement('div');
-  draftRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px';
-  draftContainer.appendChild(draftLabel);
-  draftContainer.appendChild(draftRow);
-  (m.players||[]).forEach(function(p) {
-    var heroName = (m.currentDraft||m.draft||{})[p.name] || '';
-    var h = heroName ? HERO_LIST.find(function(x){ return x.name===heroName; }) : null;
-    var img = h ? heroImg(h.id) : null;
-    var banned = currentBanned.has(heroName);
-    var wrap = document.createElement('div');
-    wrap.style.cssText = 'text-align:center;width:80px';
-    var imgBox = document.createElement('div');
-    imgBox.style.cssText = 'width:80px;height:45px;border-radius:4px;overflow:hidden;background:var(--surface2);border:2px solid '+(banned?'#e74c3c':'var(--border)')+';cursor:pointer;position:relative';
-    imgBox.setAttribute('data-hero', heroName);
-    imgBox.onclick = (function(hn){ return function(){ toggleBan(hn); }; })(heroName);
-    if(img) {
-      var imgEl = document.createElement('img');
-      imgEl.src = img;
-      imgEl.style.cssText = 'width:100%;height:100%;object-fit:cover;object-position:center top'+(banned?';filter:grayscale(1) brightness(0.4)':'');
-      imgBox.appendChild(imgEl);
-    }
-    if(banned) {
-      var overlay = document.createElement('div');
-      overlay.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px';
-      overlay.textContent = 'X';
-      imgBox.appendChild(overlay);
-    }
-    var nameEl = document.createElement('div');
-    nameEl.style.cssText = 'font-size:10px;color:'+(banned?'#e74c3c':'var(--gold)')+';font-weight:600;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-    nameEl.textContent = heroName||'?';
-    var playerEl = document.createElement('div');
-    playerEl.style.cssText = 'font-size:9px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-    playerEl.textContent = p.name;
-    wrap.appendChild(imgBox);
-    wrap.appendChild(nameEl);
-    wrap.appendChild(playerEl);
-    draftRow.appendChild(wrap);
-  });
+  // Spelarrader — samma som Nu-sidan (klick pa bilden = markera som bannlyst)
+  var draftContainer = matchPlayerRows(m, { me: nowMe(), banned: currentBanned, onPortraitClick: m.openDotaMatchId ? null : function(hn){ toggleBan(hn); } });
   var bannedInDraft = (m.players||[]).filter(function(p){
     var hn = (m.currentDraft||m.draft||{})[p.name];
     return hn && currentBanned.has(hn);
   });
-  if(bannedInDraft.length > 0) {
+  if(bannedInDraft.length > 0 && !m.openDotaMatchId) {
     var replaceAllBtn = document.createElement('button');
-    replaceAllBtn.style.cssText = 'margin-top:10px;padding:8px 16px;background:rgba(231,76,60,.15);border:1px solid #e74c3c88;color:#e74c3c;font-family:Rajdhani,sans-serif;font-size:14px;font-weight:700;text-transform:uppercase;cursor:pointer;border-radius:4px;width:100%';
-    replaceAllBtn.textContent = 'Ersatt '+bannedInDraft.length+' bannlyst'+(bannedInDraft.length>1?'a hjaltar':' hjalte');
+    replaceAllBtn.className = 'btn btn-ghost';
+    replaceAllBtn.style.cssText = 'margin:-6px 0 16px;border-color:#e74c3c88;color:#e74c3c';
+    replaceAllBtn.textContent = 'Ersätt '+bannedInDraft.length+' bannlyst'+(bannedInDraft.length>1?'a hjältar':' hjälte');
     replaceAllBtn.onclick = function(){ replaceAllBanned(); };
-    draftContainer.appendChild(replaceAllBtn);
+    var dcWrap = document.createElement('div'); dcWrap.appendChild(draftContainer); dcWrap.appendChild(replaceAllBtn); draftContainer = dcWrap;
   }
 
   var detailEl = document.getElementById('detail-strategy');
@@ -3340,36 +3301,9 @@ async function openDetail(id) {
   var stratHtml = stratTextForCheck.length < 400
     ? '<div style="background:rgba(231,76,60,.1);border:1px solid #e74c3c66;border-radius:4px;padding:14px 16px;color:var(--text-dim);font-size:13px;font-style:italic">⚠ Strategitexten saknas eller är ofullständig för denna match (känt fel i äldre generering — briefing och utmaningar ovan är fortfarande korrekta).</div>'
     : mdToHtml(m.currentStrategy||m.strategy||'');
-  detailEl.innerHTML = notesHtml+briefingHtml+stratHtml;
+  detailEl.innerHTML = notesHtml+stratHtml;
   detailEl.insertBefore(draftContainer, detailEl.firstChild);
-
-  // Personliga utmaningar — listas har tills matchen ar lankad (utfallen visas
-  // i statistikkortet nar OpenDota-datan finns)
-  if((m.challenges||[]).length && !m.openDotaMatchId) {
-    var chBox = document.createElement('div');
-    chBox.style.cssText = 'background:rgba(155,89,182,.08);border:1px solid #8e44ad66;border-radius:6px;padding:14px 16px;margin-bottom:16px';
-    var chTitle = document.createElement('div');
-    chTitle.style.cssText = 'font-family:Rajdhani,sans-serif;font-size:13px;font-weight:700;text-transform:uppercase;color:#9b59b6;margin-bottom:8px';
-    chTitle.textContent = '🎯 Kvällens utmaningar';
-    chBox.appendChild(chTitle);
-    m.challenges.forEach(function(ch){
-      var row = document.createElement('div');
-      row.style.cssText = 'font-size:13px;color:var(--text);padding:3px 0';
-      var who = document.createElement('strong');
-      who.style.cssText = 'color:var(--gold)';
-      who.textContent = ch.alias;
-      row.appendChild(who);
-      row.appendChild(document.createTextNode(' — ' + ch.text));
-      if(challengeLevelsOf(ch).length > 1) {
-        var lvl = document.createElement('div');
-        lvl.style.cssText = 'font-size:11px;color:var(--text-dim);margin-top:1px';
-        lvl.textContent = challengeLevelLine(ch);
-        row.appendChild(lvl);
-      }
-      chBox.appendChild(row);
-    });
-    detailEl.insertBefore(chBox, detailEl.children[1]);
-  }
+  if(m.briefing) detailEl.insertBefore(matchBriefingBox(m.briefing), detailEl.firstChild);
 
   renderEnemyPicker();
   if(m.items) {
@@ -3662,14 +3596,15 @@ async function loadOpenDotaStats(m) {
       + '<div style="font-family:Rajdhani,sans-serif;font-size:12px;font-weight:700;text-transform:uppercase;color:#9b59b6;margin-bottom:10px">🎯 Utmaningsutfall</div>';
     m.challenges.forEach(function(ch){
       var row = matched.find(function(r){ return r.alias === ch.alias; });
+      var storedCr = (m.challengeResults || []).find(function(x){ return x && x.alias === ch.alias && x.matched; });
       var line = '<strong style="color:var(--gold)">' + escCh(ch.alias) + '</strong>' + (ch.format==='revansch' ? ' <span style="background:#e0a030;color:#111;border-radius:3px;padding:0 5px;font-size:11px">REVANSCH</span>' : '') + ' — ' + escCh(ch.text);
-      if(challengeNeedsParse(ch) && !(od && od.version)) {
+      if(!storedCr && challengeNeedsParse(ch) && !(od && od.version)) {
         // Parsad-only-metric men matchen ar inte parsad an — kan inte matas, visa vantelage i stallet for falskt "missad"
         line += ' &nbsp;<span style="color:#e0a030;font-size:12px">⏳ väntar på att OpenDota parsar matchen</span>';
-      } else if(row) {
-        var rawA = challengeActualClient(ch, row.od);
-        var actual = challengeRoundActual(ch, rawA);
-        var ev = challengeAchievedLevel(ch, actual);
+      } else if(row || storedCr) {
+        // Serverns sparade utfall ar facit (samma som spelarraderna visar); klientberakning bara som reserv
+        var actual = storedCr ? storedCr.actual : challengeRoundActual(ch, challengeActualClient(ch, row.od));
+        var ev = storedCr ? { level: storedCr.level || 0, max: storedCr.maxLevel || challengeLevelsOf(ch).length } : challengeAchievedLevel(ch, actual);
         var chCol = ev.level >= 3 ? '#f1c40f' : (ev.level >= 1 ? '#2ecc71' : '#e74c3c');
         var chBadge = ev.level >= 1 ? ('✅ Nivå ' + ev.level + ' av ' + ev.max) : '❌ Ingen nivå';
         line += ' &nbsp;<span style="font-weight:700;color:' + chCol + '">' + chBadge
@@ -3694,7 +3629,7 @@ async function loadOpenDotaStats(m) {
         var verdict = d.shadow ? (dr.winner ? escCh(d.a) + ' slog sin skugga' : 'Skuggan vann') : (dr.winner ? escCh(dr.winner) + ' vann' : 'Oavgjort');
         dl += ' &nbsp;<span style="font-weight:700;color:#e0a030">' + verdict + '</span>'
           + ' <span style="color:var(--text-dim);font-size:12px">(' + who.map(function(a){ return escCh(a) + ' ' + String(dr[a].actual).replace('.', ',') + (d.target && d.target[a] != null ? ' (normalt ' + String(d.target[a]).replace('.', ',') + ')' : ''); }).join(' · ') + ')</span>';
-      } else dl += ' &nbsp;<span style="color:var(--text-dim);font-size:12px">avgörs när matchen länkats</span>';
+      } else dl += ' &nbsp;<span style="color:var(--text-dim);font-size:12px">' + (m.openDotaMatchId && dr ? 'kunde inte avgöras — någon i duellen var inte med i matchen' : 'avgörs när matchen länkats') + '</span>';
       html += '<div style="font-size:13px;padding:6px 0 0">' + dl + '</div>';
     });
     html += '</div>';
