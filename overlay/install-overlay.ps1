@@ -129,7 +129,12 @@ if (Test-Path $exe) {
   $s.Arguments = '"' + $dir + '"'
   $s.WorkingDirectory = $dir
   $s.Save()
-  Start-Process -FilePath $exe -ArgumentList ('"' + $dir + '"') -WorkingDirectory $dir
+  # Starta via WMI sa overlayn inte blir ett barn till installationsfonstret.
+  # Annars dodar Windows Terminal den nar fonstret stangs (hande 2026-12-17).
+  $cmd = '"' + $exe + '" "' + $dir + '"'
+  $started = $false
+  try { $started = ((Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd; CurrentDirectory = $dir }).ReturnValue -eq 0) } catch {}
+  if (-not $started) { Start-Process explorer.exe -ArgumentList ('"' + $lnk + '"') }
   Start-Sleep -Seconds 4
   $running = Get-CimInstance Win32_Process -Filter "Name='electron.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) }

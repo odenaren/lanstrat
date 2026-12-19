@@ -1356,8 +1356,9 @@ app.post('/api/overlay-capture', async (req, res) => {
     // Push ALLTID nagot har — annars ser spelaren tyst ingenting alls om
     // generateItemTipsForMatch av nagon anledning inte genererade (redan gjort,
     // ingen matchad match, saknad strategitext) trots att fienderna las av korrekt.
-    if (generated) {
-      // Itemplanen ("Din itemplan") pushas till varje spelare i generateItemTipsForMatch
+    if (generated || generated === null) {
+      // Itemplanen ("Din itemplan") pushas till varje spelare i generateItemTipsForMatch.
+      // null = en lagkamrats bild genererar redan (eller har gjort det) — ingen felnotis.
     } else {
       if (tipsEnabled(p, 'itemTipsEnabled')) pushOverlay(p.name, 'itemtips', 'Fiender identifierade', 'Fiender: ' + heroesToUse.join(', ') + '. Kunde inte generera itemtips automatiskt just nu — kolla matchen i Playbook.');
     }
@@ -3405,12 +3406,14 @@ function dueReminders(timings, ownedKeys, clockSeconds, nameMap, remindedSet, ma
 // (/api/overlay-capture, dar fienderna lases fran en topbar-screenshot).
 // Lasning mot dubbelgenerering per match (tva samtidiga matcher far generera parallellt)
 async function generateItemTipsForMatch(matchId, enemyHeroes, partial = false) {
-  if (!matchId || gsiM(matchId).itemsGenerating) return false;
+  if (!matchId) return false;
+  if (gsiM(matchId).itemsGenerating) return null; // null = redan pagaende/gjort, inget fel
   gsiM(matchId).itemsGenerating = true;
   try {
     const matches = await readMatches();
     const match = matches.find(m => m.id === matchId);
-    if (!match || match.items) return false; // ingen aktiv match, eller redan genererat
+    if (!match) return false;
+    if (match.items) return null; // redan genererat (t.ex. fran en lagkamrats bild)
     if (!(match.currentStrategy || match.strategy || '').trim()) {
       // Sant hant 2026-07-18: en match sparad utan fardig strategitext (AI-svaret
       // klipptes av innan strategidelen, se TODO.md) gav ett forvirrat AI-svar

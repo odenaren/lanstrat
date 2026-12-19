@@ -187,6 +187,8 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
 .pub-strat-btn.ready{border-style:solid;border-color:#2ecc71;color:#2ecc71;}
 .gsi-config-link{font-size:12px;color:var(--text-dim);text-decoration:underline;margin-top:6px;display:inline-block;}
 .gsi-config-link:hover{color:var(--gold);}
+.overlay-install-btn{display:inline-block;margin-top:10px;padding:8px 14px;border:1px solid #4ecdc4;border-radius:6px;color:#4ecdc4;font-family:Rajdhani,sans-serif;font-weight:600;font-size:14px;text-decoration:none;}
+.overlay-install-btn:hover{background:rgba(78,205,196,.12);}
 .overlay-start-link{display:block;width:100%;box-sizing:border-box;margin-top:8px;padding:7px;background:none;border:1px dashed var(--border);color:var(--text-dim);font-family:Rajdhani,sans-serif;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;text-align:center;text-decoration:none;cursor:pointer;border-radius:4px;transition:all .15s;}
 .overlay-start-link:hover{background:rgba(78,205,196,.12);border-color:#4ecdc4;color:#4ecdc4;}
 /* CHALLENGE POOL - MATCH PAGE */
@@ -243,9 +245,7 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
 <!-- HOME (Trupp) -->
 <div id="page-home" class="page">
   <div class="home-header"><h1>Trupp</h1><p>Varje spelare sparar sina hjältar — AI draftar strategin</p>
-    <a class="gsi-config-link" href="/api/gsi-config" download title="Flytta filen till Steam/steamapps/common/dota 2 beta/game/dota/cfg/gamestate_integration/ (skapa mappen om den saknas)">📡 Ladda ner GSI-inställning — läggs i Steam/dota 2 beta/game/dota/cfg/gamestate_integration/ (samma fil till alla)</a>
-    <br>
-    <a class="gsi-config-link" href="/api/overlay-config" download title="Ersatt config.js i overlay-mappen du fick av Oskar — samma fil till alla, widgeten kanner sjalv av vem du ar via Steam.">📡 Ladda ner overlay-config — läggs i overlay/config.js (samma fil till alla)</a>
+    <a class="overlay-install-btn" href="/api/overlay-installer" download title="Laddar ner dhs-overlay-installera.bat. Dubbelklicka den: installerar overlayn, Dotas GSI-fil och autostart, och kontrollerar att ditt Steam-konto kanns igen. Kan koras igen for att uppdatera.">⬇ Installera overlay (Windows) — en fil som fixar allt: overlay, GSI och autostart</a>
   </div>
   <div id="player-grid" class="player-grid"></div>
 </div>
