@@ -162,6 +162,21 @@ räknas inte dubbelt. Inte testat i en riktig match än.
 - Skärmar som inte är 16:9: ingen ändring. Avläsningen slås ihop över alla datorer (bästa träff per slot),
   och en felproportionerad skärm ger låga scorer som inte tar över.
 
+## Testmatcher 2026-12-13 och 2026-12-17 (två spelare med GSI) — resultat och rättelser
+- Fungerade live: bans, eget hjälteval ("Utmaning anpassad till Axe" med nytt slagord), fiendeavläsning,
+  hela itemplanen i en notis, skuggduell med lägesrapporter, automatisk länkning (~20 s efter slut),
+  matchens priser med två GSI-spelare (~45 s efter slut).
+- Itemtider (servern räknar): Axe Blink 12 / köpt 15,9, Blade Mail 17 / 19,2, Crimson 26 / 25,0. Nära nog.
+- OpenDota-analys tog 11 min respektive >3 h, så LAN-utmaningar använder bara grunddata.
+- Spelare utan GSI (Pax 12-13): `syncActualHeroes` räknar om utmaning och duell mot OpenDotas faktiska hjälte.
+- AI-igenkänning av fiendeporträtt med cosmetics testad: 10/20 mot mallmatchningens 17/20. Byggs inte.
+- Rättat 12-19: installationslänken ligger på Trupp (gamla GSI-/config-länkarna borta); installationen
+  startar overlayn via WMI så den inte dör när fönstret stängs (Elsas dog 12-17); ingen falsk
+  "kunde inte generera itemtips" när en lagkamrats bild redan genererar; AI:ns itemsektioner för
+  fiendehjältar filtreras bort.
+- Overlayn på Oskars dator startar inte automatiskt (körs från repo-mappen via `overlay/start.bat`).
+  Enklast: kör installationsfilen även där.
+
 ## Pågående: motståndarhjältar utan skärmavläsning
 
 Nuvarande lösning (overlay → skärmdump av topbaren → template matching i `topbar-match.js`) fungerar
