@@ -3405,6 +3405,17 @@ function dueReminders(timings, ownedKeys, clockSeconds, nameMap, remindedSet, ma
 // Delas av CM-flodet (STRATEGY_TIME med draft-data) och All Pick-flodet
 // (/api/overlay-capture, dar fienderna lases fran en topbar-screenshot).
 // Lasning mot dubbelgenerering per match (tva samtidiga matcher far generera parallellt)
+// Behaller bara "## alias"-sektioner for vara egna spelare. Hande 2026-12-17:
+// AI:n skrev aven itemtips for fiendehjaltarna (## Wraith King osv).
+function keepOwnItemSections(text, draft) {
+  const own = new Set(Object.keys(draft || {}).map(a => a.toLowerCase()));
+  if (!text || !own.size) return text;
+  const parts = String(text).split(/^(?=## )/m);
+  const kept = parts.filter(s => !/^## /.test(s) || own.has(s.slice(3).split('\n')[0].trim().toLowerCase()));
+  if (kept.length !== parts.length) console.log('[GSI] Itemtips: tog bort ' + (parts.length - kept.length) + ' sektion(er) for icke-spelare');
+  return kept.join('').trim();
+}
+
 async function generateItemTipsForMatch(matchId, enemyHeroes, partial = false) {
   if (!matchId) return false;
   if (gsiM(matchId).itemsGenerating) return null; // null = redan pagaende/gjort, inget fel
@@ -3429,11 +3440,13 @@ async function generateItemTipsForMatch(matchId, enemyHeroes, partial = false) {
       + 'MOTSTANDARNA SPELAR:\n' + enemyHeroes.join(', ') + '\n'
       + (partial ? 'OBS: Bara ' + enemyHeroes.length + ' av 5 fiendehjaltar kunde lasas av. Resten ar OKANDA. Dra ALDRIG slutsatser om vad fiendelaget SAKNAR (skriv aldrig t.ex. "de har ingen silence" eller "ingen magisk burst") — ge bara tips som haller aven om de okanda hjaltarna visar sig vara vad som helst.\n' : '')
       + '\n'
+      + 'VARA SPELARE (skriv en rubrik for VAR OCH EN av dessa och INGA andra — aldrig rubriker for motstandarnas hjaltar): '
+      + Object.entries(match.currentDraft || match.draft || {}).map(([a, h]) => a + ' (' + h + ')').join(', ') + '\n'
       + 'Ge konkreta itemtips per spelare i vart lag. Fokusera pa 3-5 nyckelitems per spelare som ar extra viktiga MOT just dessa motstandare.\n\n'
       + 'FORMAT: For varje spelare, skriv en rubrik pa egen rad exakt som "## [SPELARNAMN]" (spelarens alias rakt av, inget annat pa den raden), sedan hjaltens namn pa egen rad, sedan varje item pa egen rad som "**Itemnamn** - kort motivering (senast minut X)" dar X ar en REALISTISK match-minut for en vanlig pub-match pa var niva (inte proffstempo) — tank pa att supports och offlaners far mindre farm an en carry. Minuten visas inte for spelaren, den styr bara nar en paminnelse kommer. Avsluta varje spelare med en "Prioritet:"-rad. Ingen markdown-tabell, inga | tecken. Anvand svenska. Var specifik.';
 
     match.enemies = enemyHeroes;
-    match.items = await callClaude(prompt, 2000);
+    match.items = keepOwnItemSections(await callClaude(prompt, 2000), match.currentDraft || match.draft || {});
     try { match.items = await retimeItemTips(match.items, match.currentDraft || match.draft || {}, await readPlayers()); }
     catch (e) { console.error('[GSI] Kunde inte rakna om itemtider (behaller AI:ns):', e.message); }
     await writeMatches(matches);
