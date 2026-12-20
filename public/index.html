@@ -1698,8 +1698,9 @@ async function generateStrategy() {
     + '\n\nSpelarna heter: ' + draftNames
     + '\n\nSvara i EXAKT detta format:'
     + '\n\nDRAFT_JSON_START'
-    + '\n{"name":"Unikt strateginamn pa svenska baserat pa hjaltar och spelstil (max 5 ord, INTE arketypens namn)","arketyp":"' + archetypeCandidates.map(function(a){ return a.id; }).join('|') + '","draft":{"SPELARNAMN":"Hjaltnamn"}}'
+    + '\n{"name":"Unikt strateginamn pa svenska baserat pa hjaltar och spelstil (max 5 ord, INTE arketypens namn)","arketyp":"' + archetypeCandidates.map(function(a){ return a.id; }).join('|') + '","draft":{"SPELARNAMN":"Hjaltnamn"},"positions":{"SPELARNAMN":1}}'
     + '\nDRAFT_JSON_END'
+    + '\n[positions: vilken position varje spelare ska spela enligt planen, heltal 1-5 (1 = carry, 2 = mid, 3 = offlane, 4 = mjuk support, 5 = hard support). En unik position per spelare. Maste stamma med rollerna i strategitexten.]'
     + (RESERV_ENABLED ? '\n\nRESERV_JSON_START'
       + '\n{"SPELARNAMN":"Hjaltnamn"}'
       + '\nRESERV_JSON_END'
@@ -1752,6 +1753,17 @@ async function generateStrategy() {
       }
       cleanText=text.replace(/DRAFT_JSON_START[\s\S]*?DRAFT_JSON_END\s*/,'').trim();
     }
+    // Positioner 1-5 per spelare (2026-12-20). Egen regex: DRAFT_JSON-regexen ovan klipper vid forsta "}".
+    var positions = {};
+    try {
+      var posM = text.match(/"positions"\s*:\s*({[^}]*})/);
+      var posRaw = posM ? JSON.parse(posM[1]) : {};
+      var usedPos = {};
+      Object.keys(currentDraft).forEach(function(al){
+        var v = parseInt(posRaw[al], 10);
+        if(v >= 1 && v <= 5 && !usedPos[v]) { positions[al] = v; usedPos[v] = 1; }
+      });
+    } catch(e) { positions = {}; }
     // Arketyp: AI:ns val bland de tre kandidaterna — ogiltigt/saknat svar -> forsta kandidaten
     var archPick = text.match(/"arketyp"\s*:\s*"([a-z]+)"/);
     var archFound = archPick && archetypeCandidates.find(function(a){ return a.id === archPick[1]; });
@@ -1866,6 +1878,7 @@ async function generateStrategy() {
       captainNotes:captainNotes,
       draft:currentDraft,
       backups:reservDraft, // RESERV
+      positions:positions,
       name:strategyName,
       wildcard:isWildcard,
       style:chosenStyle.name,
@@ -2276,6 +2289,7 @@ function matchPlayerRows(m, opts){
   var chByAlias = {};
   (m.challenges || []).forEach(function(ch){ if(ch && ch.alias) chByAlias[ch.alias] = ch; });
   var aliases = matchRowAliases(m);
+  if(m.positions) aliases.sort(function(a, b){ return (m.positions[a] || 9) - (m.positions[b] || 9); });
   if(me && aliases.indexOf(me) > 0) { aliases.splice(aliases.indexOf(me), 1); aliases.unshift(me); }
   var list = document.createElement('div');
   list.className = 'match-player-rows';
@@ -2300,7 +2314,16 @@ function matchPlayerRows(m, opts){
     var hero = document.createElement('span');
     hero.style.cssText = 'font-family:var(--mono);font-size:13px;color:' + (banned ? '#e74c3c' : 'var(--text)');
     hero.textContent = (hp.hero || '—') + (banned ? ' (bannad)' : '');
-    l1.appendChild(who); l1.appendChild(hero);
+    l1.appendChild(who);
+    var pos = m.positions && m.positions[alias];
+    if(pos) {
+      var posEl = document.createElement('span');
+      posEl.title = ['', 'Carry', 'Mid', 'Offlane', 'Mjuk support', 'Hård support'][pos] || '';
+      posEl.style.cssText = 'font-family:var(--mono);font-size:11px;font-weight:700;color:var(--gold);border:1px solid var(--gold-dim);border-radius:3px;padding:0 5px';
+      posEl.textContent = 'Pos ' + pos;
+      l1.appendChild(posEl);
+    }
+    l1.appendChild(hero);
     var sub = '';
     if(hp.actual && hp.planned && hp.actual !== hp.planned) sub = 'planen: ' + hp.planned;
     else if(!hp.actual) {

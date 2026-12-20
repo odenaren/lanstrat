@@ -830,6 +830,8 @@ async function runReveal(matchId, gameNumber) {
   var briefing = m.briefingEn || m.briefing || '';
   var isWildcard = !!m.wildcard;
   var playerNames = Object.keys(draft);
+  // Positioner 1-5 (2026-12-20): avslojas i positionsordning, pos 1 forst
+  if(m.positions) playerNames.sort(function(a, b){ return (m.positions[a] || 9) - (m.positions[b] || 9); });
 
   // Uppdatera splash med namn och vänta ut 6 sek
   var splashNameEl = document.getElementById('splash-name');
@@ -906,7 +908,7 @@ async function runReveal(matchId, gameNumber) {
     heroImgEl.src = '';
     shineEl.style.animation = 'none';
     document.getElementById('hero-name-tv').textContent = heroName || '?';
-    document.getElementById('player-name-tv').textContent = playerName;
+    document.getElementById('player-name-tv').textContent = playerName + (m.positions && m.positions[playerName] ? ' · Pos ' + m.positions[playerName] : '');
     // RESERV: reservhjalte under spelarnamnet (tom rad om matchen saknar reserv)
     var rsvTv = m.backups && m.backups[playerName] && m.backups[playerName] !== heroName ? m.backups[playerName] : '';
     document.getElementById('reserv-tv').textContent = rsvTv ? 'Backup: ' + rsvTv : '';

@@ -2928,6 +2928,8 @@ app.post('/api/matches', async (req, res) => {
     };
     // RESERV: reservhjalte per spelare ({ALIAS: hjalte}), validerad i index.html
     if (RESERV_ENABLED && req.body.backups && typeof req.body.backups === 'object') match.backups = req.body.backups;
+    // Positioner 1-5 per spelare (validerade i index.html)
+    if (req.body.positions && typeof req.body.positions === 'object') match.positions = req.body.positions;
     matches.unshift(match);
     await writeMatches(matches);
     serverStatus.latestMatchId = match.id;
