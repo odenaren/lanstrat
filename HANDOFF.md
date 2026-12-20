@@ -1,4 +1,4 @@
-# Handoff — förberedelser inför LAN (uppdaterad 2026-12-12, kväll)
+# Handoff — förberedelser inför LAN (uppdaterad 2026-12-20)
 
 Läs även `CLAUDE.md` (arbetsregler) och `TODO.md` (översta posterna under "Nya funktioner").
 Arbetet sker nu lokalt i VS Code på speldatorn, i klonen `Documents\LAN\lanstrat\lanstrat`
@@ -11,6 +11,35 @@ riktiga API:er i stället.
 
 **Git:** commits görs som `Claude <noreply@anthropic.com>` (repots etablerade författare; ingen global
 git-identitet finns på datorn). Pusha till `dev` enligt `CLAUDE.md`.
+
+## START HÄR — läget 2026-12-20
+
+**Regler som gäller (utöver CLAUDE.md):**
+- Pusha varje ändring direkt till `dev` (deployar dhs27). Riktiga genereringar på dhs27 är OK — säsongsdatan är påhittad och raderas före LAN:et.
+- **Före push eller påhittad GSI: kolla `/api/diag` (`gsi` → lastState/lastSeenAgoSec) att ingen match pågår.** En push startar om servern och nollar GSI-minnet; påhittad GSI till senaste strat förstörde notiserna i en riktig match 2026-12-19.
+- Be inte Oskar spela bara för att testa. Hans exempel är illustrationer, inte specifikationer — använd neutrala platshållare i promptar.
+- Stabilitet är viktigast. Appen räknar **ingen totalpoäng** (Oskar för poängen själv utanför appen).
+- server.js och server-lanstrat.js ska vara identiska (`cp server.js server-lanstrat.js`), kör `node .claude/skills/radslag/check-syntax.js` (ska säga GRONT).
+- Avslöja inte vilken spelare Oskar är. Elsa är den enda andra som vet om projektet.
+
+**Testverktyg** i `..\lanstrat-tools` (utanför repot, Playwright + pngjs), lösenordet i miljövariabeln `DHS27_PASSWORD`:
+`gen-test.js N bild.png` (env `PICK="A,B,C"` väljer spelare), `pages-shot.js`, `strat-view-shot.js`, `hud-shot.js` (lokal rendering), `hud-test.js` (**påhittad GSI — farlig under live-match**), `growth-curve.js`, `vision-test.js`.
+
+**Gjort 2026-12-17 – 12-20 (allt pushat):**
+- **Live-rad i overlayn** (`updateHud`/`currentHud` i server.js, `#hud` i overlay/index.html): `● 🎯 64,7/76 ●●○ ⚔ +27 Pax −3`. Prick = kontakt med servern. Utmaningen projiceras till slutet av matchen via tillväxtkurvan, mål = nästa nivå (✓ när alla klarade, ≤ för lägre-är-bättre). Hjälteskada visas "efter matchen" (finns inte i GSI). Testad live 2026-12-19.
+- **Pris-notisen efter matchen avstängd** (`AWARDS_NOTICE = false`); priserna sparas fortfarande.
+- **Länkning tålig mot sen OpenDota:** `pendingOpenDotaId` sparas vid matchslut; `watchOpenDotaParses` (var 3:e min) länkar väntande matcher i upp till 6 h, räknar om när parsning blir klar, och skickar resultat till spelare som saknades i första OpenDota-svaret.
+- **Installationen:** en knapp på Trupp ("Installera overlay"), gamla länkar borta. Overlayn startas fristående via WMI så den överlever att fönstret stängs.
+- **Menyer/vyer:** se "Menyer och vyer" nedan. Säsong visar spelade hjältar (`actualHeroes`), "Parsning klar" när det är sant, och namnstavningar slås ihop (`normalizePlayer` mot spelarlistan).
+- **Spelare:** Gojja (Steam 52591849) och Robin Hood (104565352) tillagda. Hjältepooler överskrivna för alla: Jockwe och SKIIPA alla hjältar; Elsa 54, Pax 81, Gojja 96 (från OpenDota, ≥3–4 matcher); Rutigaskjortan 18, Flabben 16, PUGGE 15 (dold matchdata — bara från era länkade matcher); Robin Hood 0 (dold data).
+- **Bex & Bogg** tillagd (app-id 147, slug `bex`, Support/Offlane). Appens hjälte-id är interna, inte OpenDotas.
+- **Positioner 1–5 i stratten** (2026-12-20): AI:n ger `positions` i DRAFT_JSON, valideras (1–5, unika), sparas som `match.positions`, visas som "Pos N"-chip i spelarraderna (sorterade efter position) och som "· Pos N" i TV:ns hjälteavslöjande (i positionsordning). Verifierat med riktig generering på dhs27: positionerna sparades och stämde med strategitexten. Skärmbild av chipen i Ny strat-vyn och TV:n är inte tagen.
+
+**Kvar / öppet inför LAN:et:**
+- Rutigaskjortan, Flabben, PUGGE och Robin Hood bör slå på "Expose Public Match Data" (personliga nivåer + bredare pooler). SKIIPA saknar Steam-id. Robin Hood har tom hjältepool.
+- Elsa behöver köra om installationen från Trupp för att få live-raden. Oskars egen overlay körs från projektmappen och autostartar inte — kör installationen från Trupp även där.
+- Steams GetRealtimeStats ger 400 för vanliga matcher på er nivå → spåret är nedlagt, skärmavläsningen är lösningen. Fiender med cosmetics kan läsas fel (AI-syn testad: 10/20, sämre än template matching 17/20 — inte byggt).
+- LAN-utmaningar använder bara grunddata (parsning tar ~11 min, grunddata < 1 min).
 
 ## Gjort 2026-12-12 (molnsession + lokal session, allt pushat till `dev`)
 
