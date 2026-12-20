@@ -328,11 +328,13 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
   <div class="page-header">
     <h2>Säsong</h2>
     <span style="color:var(--text-dim);font-size:13px">Statistik, arketyper &amp; matchhistorik — klicka på en match för detaljer &amp; itemtips</span>
-    <button onclick="openLanModal()" style="margin-left:auto;padding:6px 14px;background:rgba(231,76,60,.12);border:1px solid #c0392b88;color:#e74c3c;font-family:Rajdhani,sans-serif;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;border-radius:3px;transition:all .15s">⚠️ Nollställ LAN</button>
   </div>
-  <div id="stats-content"></div>
-  <div class="section-title" style="margin-top:28px">Matchhistorik</div>
+  <div id="season-od-top"></div>
+  <div class="section-title">Senaste matcherna</div>
   <div id="history-list" class="history-grid"></div>
+  <div id="history-more" style="text-align:center;margin:10px 0 24px"></div>
+  <div id="season-od-bottom"></div>
+  <div id="stats-content"></div>
 </div>
 
 <!-- LIGA (sasongsledartavla for vardagsmatcher, separat fran LAN) -->
@@ -349,6 +351,7 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
   <div class="page-header">
     <h2>Admin</h2>
     <span style="color:var(--text-dim);font-size:13px">Säsonger och poängvikter för Ligan — sparas direkt, ingen redeploy krävs</span>
+    <button onclick="openLanModal()" id="lan-reset-btn" style="margin-left:auto;padding:6px 14px;background:rgba(231,76,60,.12);border:1px solid #c0392b88;color:#e74c3c;font-family:Rajdhani,sans-serif;font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.06em;cursor:pointer;border-radius:3px;transition:all .15s">⚠️ Nollställ LAN</button>
   </div>
   <div class="card" style="max-width:720px">
     <div class="section-title">Säsonger</div>
@@ -2634,15 +2637,22 @@ function nowScheduleRefresh(){
   }, 15000);
 }
 
+var HISTORY_PREVIEW = 5; // antal matcher som visas innan "Visa alla"
+var _historyShowAll = false;
+function toggleHistoryAll(){ _historyShowAll = !_historyShowAll; loadHistory(); }
 async function loadHistory() {
   const matches=await apiFetch('/matches');
   const list=document.getElementById('history-list');
+  const more=document.getElementById('history-more');
+  if(more) more.innerHTML = matches.length > HISTORY_PREVIEW
+    ? '<button class="btn btn-ghost" style="font-size:12px;padding:5px 14px" onclick="toggleHistoryAll()">'+(_historyShowAll?'Visa färre':'Visa alla ('+matches.length+')')+'</button>'
+    : '';
   if(!matches.length){
     list.innerHTML='<div style="color:var(--text-dim);text-align:center;padding:48px">Inga matcherinspelade ännu</div>';
     return;
   }
   list.innerHTML='';
-  matches.forEach(m=>{
+  (_historyShowAll ? matches : matches.slice(0, HISTORY_PREVIEW)).forEach(m=>{
     const date=new Date(m.createdAt).toLocaleString('sv-SE',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
     const playerNames=(m.players||[]).map(p=>p.name).join(', ');
     const hasItems=!!m.items;
@@ -2847,6 +2857,9 @@ function normalizePlayer(name) {
 function effResult(m) { return m.matchResult || m.result; }
 async function loadStats() {
   var el = document.getElementById('stats-content');
+  var topEl = document.getElementById('season-od-top');
+  var bottomEl = document.getElementById('season-od-bottom');
+  topEl.innerHTML = ''; bottomEl.innerHTML = '';
   el.innerHTML = '<div style="color:var(--text-dim);text-align:center;padding:48px">Laddar…</div>';
   var matches = [];
   var loadFailed = false;
@@ -2867,22 +2880,6 @@ async function loadStats() {
   var decided = wins + losses;
   var winrate = decided ? Math.round(wins/decided*100) : null;
 
-  // Hero picks
-  var playerStats = {};
-  matches.forEach(function(m){
-    var d = m.currentDraft || m.draft || {};
-    Object.keys(d).forEach(function(rawName){
-      var pl = normalizePlayer(rawName);
-      var h = d[rawName];
-      if(!h) return;
-      if(!playerStats[pl]) playerStats[pl] = {matches:0, heroes:{}, wins:0, losses:0};
-      playerStats[pl].matches++;
-      playerStats[pl].heroes[h] = (playerStats[pl].heroes[h]||0)+1;
-      if(effResult(m)==='win') playerStats[pl].wins++;
-      if(effResult(m)==='loss') playerStats[pl].losses++;
-    });
-  });
-
   // Utmaningsrekord — aggregeras BARA fran parsade snapshots (challengeResultsParsed) sa siffrorna ar palitliga
   var chStats = {}, chLvl3Feats = [], chParsedMatches = 0;
   matches.forEach(function(m){
@@ -2902,8 +2899,9 @@ async function loadStats() {
     });
   });
 
-  var html = '';
-  // Summary cards
+  // Reservsummering (fran genererade strats) tills det finns OpenDota-lankade matcher —
+  // renderSeasonOd skriver over den med verifierad data
+  var html = '<div class="card" style="margin-bottom:20px"><div class="section-title">LAN-statistik</div>';
   html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px">';
   [[total,'Matcher'],
    [wins+'–'+losses+(winrate!==null?' ('+winrate+'%)':''),'Vinster–Förluster'],
@@ -2913,12 +2911,9 @@ async function loadStats() {
   });
   html += '</div>';
 
-  // Pub-matcher rakans in i siffrorna ovan — marker att de ar inblandade (inte filtrerade)
-  var pubCount = matches.filter(function(m){return m.mode==='pub';}).length;
-  if(pubCount) html += '<p style="color:var(--text-dim);font-size:12px;margin:-8px 0 20px;display:flex;align-items:center;gap:6px"><span style="font-size:10px;background:rgba(230,126,34,.15);border:1px solid #e67e2288;color:#e67e22;padding:1px 6px;border-radius:3px;white-space:nowrap">↩ OMVÄND</span> '+pubCount+' av '+total+' '+(total===1?'match':'matcher')+' är omvända strategier (genererade från en redan låst draft) och räknas in i siffrorna ovan.</p>';
-
-  var autoCount = matches.filter(function(m){return m.mode==='auto';}).length;
-  if(autoCount) html += '<p style="color:var(--text-dim);font-size:12px;margin:-8px 0 20px;display:flex;align-items:center;gap:6px"><span style="font-size:10px;background:rgba(52,152,219,.15);border:1px solid #3498db88;color:#3498db;padding:1px 6px;border-radius:3px;white-space:nowrap">🌙 AUTO-FÅNGAD</span> '+autoCount+' '+(autoCount===1?'match':'matcher')+' upptäcktes automatiskt av nattscannen (ingen draft sparades) — räknas in i Matcher ovan, men bidrar inte till spelarstatistiken, och saknar verifierat resultat tills OpenDota-länkningen kompletteras.</p>';
+  html += '</div>';
+  topEl.innerHTML = html;
+  html = '';
 
   // Utmaningsrekord (bara parsade snapshots — ingen poangstege, bara rekord/ara)
   if(chParsedMatches > 0 && Object.keys(chStats).length) {
@@ -2950,18 +2945,7 @@ async function loadStats() {
     html += '</div>';
   }
 
-  // Per player
-  html += '<div class="card" style="margin-bottom:20px"><div class="section-title">Per spelare</div>'
-    + '<table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="color:var(--text-dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;text-align:left"><th style="padding:6px 8px">Spelare</th><th style="padding:6px 8px">Matcher</th><th style="padding:6px 8px">V–F</th><th style="padding:6px 8px">Mest spelad</th></tr></thead><tbody>';
-  Object.keys(playerStats).sort(function(a,b){return playerStats[b].matches-playerStats[a].matches;}).forEach(function(pl){
-    var ps = playerStats[pl];
-    var fav = Object.keys(ps.heroes).sort(function(a,b){return ps.heroes[b]-ps.heroes[a];})[0];
-    var favCount = fav ? ps.heroes[fav] : 0;
-    html += '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;font-weight:600">'+pl+'</td><td style="padding:6px 8px">'+ps.matches+'</td><td style="padding:6px 8px"><span style="color:#2ecc71">'+ps.wins+'</span>–<span style="color:#e74c3c">'+ps.losses+'</span></td><td style="padding:6px 8px;color:var(--text-dim)">'+(favCount>1?fav+' ('+favCount+'×)':'—')+'</td></tr>';
-  });
-  html += '</tbody></table></div>';
-
-  el.innerHTML = '<div id="season-od-block"></div>' + html;
+  el.innerHTML = html;
   renderSeasonOd(matches);
 }
 
@@ -3854,8 +3838,9 @@ async function loadOpenDotaStats(m) {
 var _seasonData = null;
 
 async function renderSeasonOd(matches) {
-  var host = document.getElementById('season-od-block');
-  if(!host) return;
+  var top = document.getElementById('season-od-top');
+  var host = document.getElementById('season-od-bottom');
+  if(!top || !host) return;
   var linked = matches.filter(function(m){ return m.openDotaMatchId; });
   if(!linked.length) { host.innerHTML = ''; return; }
   host.innerHTML = '<div class="card" style="margin-bottom:20px"><div style="color:var(--text-dim);text-align:center;padding:24px">Hämtar verifierad matchdata från OpenDota…</div></div>';
@@ -3894,6 +3879,7 @@ async function renderSeasonOd(matches) {
     aliases.forEach(function(a){
       if(!agg[a]) agg[a] = { games:0, w:0, l:0, k:0, d:0, ast:0, gpmSum:0, gpmN:0, best:null };
       agg[a].games++; won ? agg[a].w++ : agg[a].l++;
+      if(!agg[a].heroes) agg[a].heroes = {};
     });
     for(var i=0;i<aliases.length;i++) for(var j=i+1;j<aliases.length;j++) {
       var key = [aliases[i],aliases[j]].sort().join(' + ');
@@ -3903,6 +3889,7 @@ async function renderSeasonOd(matches) {
     rows.forEach(function(r){
       if(!r.od) return;
       var a = normalizePlayer(r.alias);
+      if(r.od.hero_id) agg[a].heroes[r.od.hero_id] = (agg[a].heroes[r.od.hero_id]||0)+1;
       agg[a].k += r.od.kills||0; agg[a].d += r.od.deaths||0; agg[a].ast += r.od.assists||0;
       if(r.od.gold_per_min){ agg[a].gpmSum += r.od.gold_per_min; agg[a].gpmN++; }
       if(r.od.firstblood_claimed) fbCount[a] = (fbCount[a]||0)+1;
@@ -3990,7 +3977,8 @@ async function renderSeasonOd(matches) {
    [fmtDuration(Math.round(totSec/games.length)),'Snittlängd'],
    [Math.round(totSec/3600*10)/10+' h','Total speltid'],
    [mrec.totalKills,'Total kills'],
-   [games.length,'Matcher']
+   [games.length,'Matcher'],
+   [games.filter(function(g){ return g.m.wildcard; }).length,'Wild cards']
   ].forEach(function(c){
     html += '<div style="text-align:center;padding:12px;background:var(--surface2);border:1px solid var(--border);border-radius:4px"><div style="font-family:Rajdhani,sans-serif;font-size:22px;font-weight:700;color:var(--gold)">'+c[0]+'</div><div style="font-size:10px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.08em">'+c[1]+'</div></div>';
   });
@@ -4003,6 +3991,9 @@ async function renderSeasonOd(matches) {
     html += '<div class="stat-click" onclick="openDetail(\''+g.m.id+'\')" title="'+(g.m.name||('spel #'+g.m.gameNumber))+' — '+(won?'vinst':'förlust')+' (öppna matchen)" style="width:26px;height:26px;border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;background:'+(won?'rgba(39,174,96,.2)':'rgba(231,76,60,.15)')+';border:1px solid '+(won?'#27ae6088':'#c0392b88')+';color:'+(won?'#2ecc71':'#e74c3c')+'">'+(won?'V':'F')+'</div>';
   });
   html += '</div></div>';
+
+  var topHtml = html + '</div>';
+  html = '';
 
   // hojdpunkter
   // Ett statistikkort. h[2] = match-id -> kortet blir klickbart till matchens detaljvy.
@@ -4059,22 +4050,11 @@ async function renderSeasonOd(matches) {
   if(pLossKey && pstr[pLossKey].ml>=2) mr.push(['🧊 Längsta förlustsvit (spelare)', pstr[pLossKey].ml+' i rad — '+pLossKey]);
   recGrid('Matchrekord & sviter', mr);
 
-  // Radiant vs Dire
-  var sTot = sides.radW+sides.radL+sides.direW+sides.direL;
-  if(sTot) {
-    var radN = sides.radW+sides.radL, direN = sides.direW+sides.direL;
-    var radWr = radN ? Math.round(sides.radW/radN*100) : 0;
-    var direWr = direN ? Math.round(sides.direW/direN*100) : 0;
-    html += '<div style="font-family:Rajdhani,sans-serif;font-size:12px;font-weight:700;text-transform:uppercase;color:var(--text-dim);margin-bottom:6px">Radiant vs Dire</div>';
-    html += '<div style="display:flex;gap:10px;margin-bottom:18px;flex-wrap:wrap">'
-      + '<div style="flex:1;min-width:140px;padding:10px 14px;background:var(--surface2);border:1px solid var(--border);border-radius:4px"><div style="font-family:Rajdhani,sans-serif;font-size:20px;font-weight:700;color:#2ecc71">'+radWr+'%</div><div style="font-size:11px;color:var(--text-dim)">Radiant — '+sides.radW+'V–'+sides.radL+'F</div></div>'
-      + '<div style="flex:1;min-width:140px;padding:10px 14px;background:var(--surface2);border:1px solid var(--border);border-radius:4px"><div style="font-family:Rajdhani,sans-serif;font-size:20px;font-weight:700;color:#e74c3c">'+direWr+'%</div><div style="font-size:11px;color:var(--text-dim)">Dire — '+sides.direW+'V–'+sides.direL+'F</div></div>'
-      + '</div>';
-  }
+  var recHtml = html;
+  html = '';
 
   // spelarfilter + tabell
   var aliasList = Object.keys(agg).sort(function(a,b){ return agg[b].games-agg[a].games; });
-  html += '<div style="font-family:Rajdhani,sans-serif;font-size:12px;font-weight:700;text-transform:uppercase;color:var(--text-dim);margin-bottom:6px">Spelarna</div>';
   html += '<div id="season-player-chips" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px">';
   html += '<button class="filter-btn active" data-player="" onclick="seasonSelectPlayer(this)">Alla</button>';
   aliasList.forEach(function(a){
@@ -4101,8 +4081,9 @@ async function renderSeasonOd(matches) {
     html += '</div>';
   }
 
-  html += '</div>';
-  host.innerHTML = html;
+  top.innerHTML = topHtml;
+  host.innerHTML = '<div class="card" style="margin-bottom:20px"><div class="section-title">Spelarna</div>' + html + '</div>'
+    + (recHtml ? '<div class="card" style="margin-bottom:20px"><div class="section-title">Rekord &amp; höjdpunkter</div>' + recHtml + '</div>' : '');
   renderSeasonPlayerTable('');
 }
 
@@ -4119,18 +4100,21 @@ function renderSeasonPlayerTable(selected) {
 
   if(!selected) {
     // aggregerad tabell for alla
-    var html = '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="color:var(--text-dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;text-align:left"><th style="padding:6px 8px">Spelare</th><th style="padding:6px 8px">Matcher</th><th style="padding:6px 8px">V–F</th><th style="padding:6px 8px">Snitt K/D/A</th><th style="padding:6px 8px">Snitt GPM</th><th style="padding:6px 8px">Bästa match</th></tr></thead><tbody>';
+    var html = '<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="color:var(--text-dim);font-size:11px;text-transform:uppercase;letter-spacing:.06em;text-align:left"><th style="padding:6px 8px">Spelare</th><th style="padding:6px 8px">Matcher</th><th style="padding:6px 8px">V–F</th><th style="padding:6px 8px">Snitt K/D/A</th><th style="padding:6px 8px">Snitt GPM</th><th style="padding:6px 8px">Bästa match</th><th style="padding:6px 8px">Mest spelad</th></tr></thead><tbody>';
     Object.keys(d.agg).sort(function(a,b){ return d.agg[b].games-d.agg[a].games; }).forEach(function(a){
       var s = d.agg[a];
       var n = Math.max(1, s.gpmN);
       var kda = s.gpmN ? (Math.round(s.k/s.gpmN*10)/10)+'/'+(Math.round(s.d/s.gpmN*10)/10)+'/'+(Math.round(s.ast/s.gpmN*10)/10) : '—';
       var bestTxt = s.best ? s.best.kills+' kills ('+odHeroName(s.best.hero_id)+')' : '—';
+      var favId = Object.keys(s.heroes||{}).sort(function(x,y){ return s.heroes[y]-s.heroes[x]; })[0];
+      var fav = favId && s.heroes[favId] > 1 ? odHeroName(+favId)+' ('+s.heroes[favId]+'×)' : '—';
       var best = s.best && s.best.id ? '<span class="stat-click" onclick="openDetail(\''+s.best.id+'\')" title="Öppna matchen" style="text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px">'+bestTxt+'</span>' : bestTxt;
       html += '<tr style="border-top:1px solid var(--border)"><td style="padding:6px 8px;font-weight:600">'+a+'</td><td style="padding:6px 8px">'+s.games+'</td>'
         + '<td style="padding:6px 8px"><span style="color:#2ecc71">'+s.w+'</span>–<span style="color:#e74c3c">'+s.l+'</span></td>'
         + '<td style="padding:6px 8px">'+kda+'</td>'
         + '<td style="padding:6px 8px">'+(s.gpmN?Math.round(s.gpmSum/s.gpmN):'—')+'</td>'
-        + '<td style="padding:6px 8px;color:var(--text-dim)">'+best+'</td></tr>';
+        + '<td style="padding:6px 8px;color:var(--text-dim)">'+best+'</td>'
+        + '<td style="padding:6px 8px;color:var(--text-dim)">'+fav+'</td></tr>';
     });
     html += '</tbody></table></div><div style="font-size:11px;color:var(--text-dim);margin-top:6px">Snitt räknas på matcher där spelarens hjälte kunde matchas mot OpenDota-datan.</div>';
     host.innerHTML = html;
