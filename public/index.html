@@ -245,7 +245,8 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
 <!-- HOME (Trupp) -->
 <div id="page-home" class="page">
   <div class="home-header"><h1>Trupp</h1><p>Varje spelare sparar sina hjältar — AI draftar strategin</p>
-    <a class="overlay-install-btn" href="/api/overlay-installer" download title="Laddar ner dhs-overlay-installera.bat. Dubbelklicka den: installerar overlayn, Dotas GSI-fil och autostart, och kontrollerar att ditt Steam-konto kanns igen. Kan koras igen for att uppdatera.">⬇ Installera overlay (Windows) — en fil som fixar allt: overlay, GSI och autostart</a>
+    <a class="overlay-install-btn" href="/api/overlay-installer" download title="Laddar ner dhs-overlay-installera.bat. Dubbelklicka den: installerar overlayn, Dotas GSI-fil och autostart, och kontrollerar att ditt Steam-konto kanns igen. Overlayn vilar nar Dota inte kor och tar bort sig sjalv senast 7 dagar efter installationen. Kan koras igen for att uppdatera.">⬇ Installera overlay (Windows) — en fil som fixar allt: overlay, GSI och autostart</a>
+    <a class="overlay-install-btn" href="/api/overlay-uninstaller" download style="border-color:var(--border);color:var(--text-dim);margin-left:6px" title="Laddar ner dhs-overlay-avinstallera.bat. Dubbelklicka den: tar bort overlayn, autostarten, Dotas GSI-fil, dhsoverlay://-lanken och loggarna. Overlayn tar annars bort sig sjalv efter LAN:et.">✕ Ta bort overlay</a>
   </div>
   <div id="player-grid" class="player-grid"></div>
 </div>
@@ -364,6 +365,17 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
     <div style="display:flex;gap:10px;align-items:center;margin-top:18px">
       <button class="btn btn-gold" onclick="saveAdminConfig()">Spara</button>
       <span id="admin-status" style="font-size:12px;color:var(--text-dim)"></span>
+    </div>
+  </div>
+  <div class="card" style="max-width:720px;margin-top:16px">
+    <div class="section-title">Overlay</div>
+    <p style="color:var(--text-dim);font-size:13px;margin:0 0 12px">Overlayn tar bort sig själv (app, autostart och GSI-fil) efter detta datum — och alltid senast 7 dagar efter att den installerades, oavsett datumet här. Datumet kan bara korta tiden. Overlays som inte startas med Dota igång får det nya datumet först nästa gång Dota körs, men 7-dagarsgränsen gäller ändå.</p>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <label style="font-size:13px">Ta bort efter (t.o.m.)</label>
+      <input type="date" id="admin-overlay-expiry" style="background:var(--surface2);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:7px 10px;font-size:13px">
+      <button class="btn btn-gold" onclick="saveAdminOverlay()">Spara</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('admin-overlay-expiry').value='';saveAdminOverlay()">Rensa</button>
+      <span id="admin-overlay-status" style="font-size:12px;color:var(--text-dim)"></span>
     </div>
   </div>
 </div>
@@ -2808,7 +2820,21 @@ function renderAdminScoringFields(scoring) {
     host.appendChild(input);
   });
 }
+async function loadAdminOverlay() {
+  var st = document.getElementById('admin-overlay-status');
+  try { document.getElementById('admin-overlay-expiry').value = (await apiFetch('/admin/overlay')).expiresAt || ''; st.textContent = ''; }
+  catch (e) { st.textContent = 'Kunde inte hämta overlay-datumet.'; }
+}
+async function saveAdminOverlay() {
+  var st = document.getElementById('admin-overlay-status');
+  st.textContent = 'Sparar…';
+  try {
+    var r = await apiFetch('/admin/overlay', {method:'PUT', body:JSON.stringify({expiresAt: document.getElementById('admin-overlay-expiry').value || ''})});
+    st.textContent = r.expiresAt ? 'Sparat — overlays tar bort sig efter ' + r.expiresAt + '.' : 'Sparat — bara 7-dagarsgränsen gäller.';
+  } catch (e) { st.textContent = 'Kunde inte spara: ' + e.message; }
+}
 async function loadAdminConfig() {
+  loadAdminOverlay();
   var statusEl = document.getElementById('admin-status');
   statusEl.textContent = 'Laddar…';
   try {

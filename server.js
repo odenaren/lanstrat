@@ -1121,6 +1121,8 @@ app.post('/api/status/generating', (req, res) => {
 // efter varandra i stallet for att skriva over varandra i overlayn.
 const overlayStates = {};
 const OVERLAY_EMPTY = { id: null, kind: null, title: '', body: '', ts: 0 };
+const OVERLAY_UPDATE_NOTICE = { id: 'update-needed-v2', kind: 'uppdatera overlayn', title: 'Den har overlayn ar en gammal version',
+  body: 'Kor "Installera overlay" pa Trupp-sidan i Playbook igen. Nya versionen vilar nar Dota inte kor och tar bort sig sjalv efter LAN:et.', ts: 0, showMs: 30000 };
 // Osynliga, tidskritiska notiser (screenshot-begaran) — dessa gar fore kon och
 // levereras direkt utan att blockeras av synliga notiser.
 const OVERLAY_ACTION_KINDS = new Set(['capture-request', 'capture-ban-request']);
@@ -1187,7 +1189,11 @@ app.get('/api/overlay/by-steamid/:accountId', async (req, res) => {
     const players = await readPlayers();
     const p = players.find(pl => playerAccountIds(pl).includes(accountId));
     if (!p) return res.json(OVERLAY_EMPTY);
-    res.json(Object.assign({}, serveOverlay(p.name), { hud: currentHud(p.name) }));
+    const out = Object.assign({}, serveOverlay(p.name), { hud: currentHud(p.name), expiresAt: await overlayExpiresAt() });
+    // Overlays fran fore 2026-12-20 (utan ?v=2) pollar dygnet runt och tar aldrig bort sig sjalva.
+    // De visar notisen en gang per start (klienten dedupar pa id) nar inget annat ska visas.
+    if (!req.query.v && !out.id) Object.assign(out, OVERLAY_UPDATE_NOTICE);
+    res.json(out);
   } catch (e) {
     console.error('[overlay/by-steamid]', e.message);
     res.json(OVERLAY_EMPTY); // overlayn visar inget och pollar vidare
@@ -1586,13 +1592,16 @@ async function pushPubRecap(matchId, sess) {
 // Nedladdningsbar overlay/config.js — EN och samma fil till alla 9 spelare.
 // Ingen alias behovs, widgeten kanner sjalv av vem som ar inloggad i Steam.
 // Skyddad av samma Basic Auth som resten av sajten.
-app.get('/api/overlay-config', (req, res) => {
+app.get('/api/overlay-config', async (req, res) => {
+  let expiresAt = '';
+  try { expiresAt = await overlayExpiresAt(); } catch (e) {}
   const content = "window.OVERLAY_CONFIG = {\n"
     + "  baseUrl: '" + (process.env.PUBLIC_URL || 'https://dhs27.up.railway.app') + "/api/overlay',\n"
     + "  alias: '', // fallback om Steam inte kunde identifieras — normalt behovs detta inte\n"
     + "  password: '" + (process.env.SITE_PASSWORD || '').replace(/'/g, "\\'") + "',\n"
     + "  pollMs: 2000,\n"
-    + "  showMs: 12000\n"
+    + "  showMs: 12000,\n"
+    + "  expiresAt: '" + expiresAt + "' // satts i Admin; overlayn tar bort sig sjalv efter detta datum (och senast 7 dagar efter installation)\n"
     + "};\n";
   res.set('Content-Type', 'application/javascript');
   res.set('Content-Disposition', 'attachment; filename="config.js"');
@@ -1602,7 +1611,30 @@ app.get('/api/overlay-config', (req, res) => {
 // ── INSTALLATION AV OVERLAYN (en fil per spelardator) ──────────────────────────
 // Playbook -> "Installera overlay" laddar ner en .bat som hamtar overlay/install-overlay.ps1
 // harifran och kor den: laddar ner overlayn, Node/Electron, GSI-filen, autostart, start, kontroller.
-const OVERLAY_FILES = ['main.js', 'preload.js', 'index.html', 'console-tail.js', 'package.json', 'package-lock.json', 'install-overlay.ps1'];
+const OVERLAY_FILES = ['main.js', 'preload.js', 'index.html', 'console-tail.js', 'package.json', 'package-lock.json', 'install-overlay.ps1', 'uninstall-overlay.ps1'];
+
+// ── OVERLAYNS UTGANGSDATUM (integritet) ────────────────────────────────────────
+// Overlayn ska bara leva under LAN:et. Datumet (YYYY-MM-DD, galler till och med den
+// dagen) satts i Admin, bakas in i config.js vid installation och skickas med i
+// varje poll. Overlayn tar dessutom bort sig sjalv senast 7 dagar efter installation,
+// oavsett vad som star har — servern kan bara korta tiden, aldrig forlanga den.
+async function overlayExpiresAt() {
+  const cfg = await readAppConfig();
+  return (cfg && /^\d{4}-\d{2}-\d{2}$/.test(cfg.overlayExpiresAt || '')) ? cfg.overlayExpiresAt : '';
+}
+app.get('/api/admin/overlay', async (req, res) => {
+  try { res.json({ expiresAt: await overlayExpiresAt() }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.put('/api/admin/overlay', async (req, res) => {
+  try {
+    const v = String(req.body.expiresAt || '');
+    if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) return res.status(400).json({ error: 'expiresAt maste vara YYYY-MM-DD eller tomt' });
+    const cfg = await readAppConfig();
+    await writeAppConfig(Object.assign({}, cfg, { overlayExpiresAt: v }));
+    res.json({ expiresAt: await overlayExpiresAt() });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 app.get('/api/overlay-files/:name', (req, res) => {
   if (!OVERLAY_FILES.includes(req.params.name)) return res.status(404).send('okand fil');
   res.sendFile(path.join(__dirname, 'overlay', req.params.name));
@@ -1614,20 +1646,29 @@ app.get('/api/overlay/whoami/:accountId', async (req, res) => {
     res.json({ alias: p ? p.name : null });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.get('/api/overlay-installer', (req, res) => {
+// .bat som hamtar ett av overlay-skripten harifran och kor det (installera/avinstallera)
+function overlayScriptBat(script, title, withAuthArgs) {
   const base = process.env.PUBLIC_URL || 'https://dhs27.up.railway.app';
   const passB64 = Buffer.from(process.env.SITE_PASSWORD || '', 'utf8').toString('base64');
   const ps = "[Net.ServicePointManager]::SecurityProtocol='Tls12';"
     + "$a='Basic '+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('x:'+[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + passB64 + "'))));"
-    + "$p=Join-Path $env:TEMP 'dhs-install-overlay.ps1';"
-    + "Invoke-WebRequest -UseBasicParsing -Headers @{Authorization=$a} -Uri '" + base + "/api/overlay-files/install-overlay.ps1' -OutFile $p;"
-    + "& $p -Base '" + base + "' -PassB64 '" + passB64 + "'";
-  const bat = '@echo off\r\ntitle DHS Playbook - installerar overlayn\r\n'
+    + "$p=Join-Path $env:TEMP 'dhs-" + script + "';"
+    + "Invoke-WebRequest -UseBasicParsing -Headers @{Authorization=$a} -Uri '" + base + "/api/overlay-files/" + script + "' -OutFile $p;"
+    + "& $p" + (withAuthArgs ? " -Base '" + base + "' -PassB64 '" + passB64 + "'" : '');
+  return '@echo off\r\ntitle ' + title + '\r\n'
     + 'powershell -NoProfile -ExecutionPolicy Bypass -Command "' + ps + '"\r\n'
     + 'echo.\r\npause\r\n';
+}
+app.get('/api/overlay-installer', (req, res) => {
   res.set('Content-Type', 'application/octet-stream');
   res.set('Content-Disposition', 'attachment; filename="dhs-overlay-installera.bat"');
-  res.send(bat);
+  res.send(overlayScriptBat('install-overlay.ps1', 'DHS Playbook - installerar overlayn', true));
+});
+// Tar bort allt overlayn lagt pa datorn: appen, autostarten, GSI-filen, dhsoverlay://-lanken och loggarna
+app.get('/api/overlay-uninstaller', (req, res) => {
+  res.set('Content-Type', 'application/octet-stream');
+  res.set('Content-Disposition', 'attachment; filename="dhs-overlay-avinstallera.bat"');
+  res.send(overlayScriptBat('uninstall-overlay.ps1', 'DHS Playbook - tar bort overlayn', false));
 });
 
 // Nedladdningsbar Dota 2 GSI-cfg med ratt URL + token ifyllt.
@@ -2868,7 +2909,8 @@ app.get('/api/admin/config', async (req, res) => {
 app.put('/api/admin/config', async (req, res) => {
   try {
     if (!Array.isArray(req.body.seasons) || !req.body.scoring) return res.status(400).json({ error: 'seasons och scoring kravs' });
-    await writeAppConfig({ seasons: req.body.seasons, scoring: req.body.scoring });
+    const cur = await readAppConfig();
+    await writeAppConfig(Object.assign({}, cur, { seasons: req.body.seasons, scoring: req.body.scoring }));
     res.json(await readAppConfig());
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

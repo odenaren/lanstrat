@@ -53,9 +53,10 @@
 
   var ACCOUNT_ID = new URLSearchParams(location.search).get('accountId');
 
+  // v=2: overlay med utgangsdatum + vilolage. Servern ber aldre overlays (utan v) att installera om.
   function overlayUrl() {
     if (!CONFIG.baseUrl) return null;
-    if (ACCOUNT_ID) return CONFIG.baseUrl + '/by-steamid/' + encodeURIComponent(ACCOUNT_ID);
+    if (ACCOUNT_ID) return CONFIG.baseUrl + '/by-steamid/' + encodeURIComponent(ACCOUNT_ID) + '?v=2';
     if (CONFIG.alias) return CONFIG.baseUrl + '/' + encodeURIComponent(CONFIG.alias); // manuell fallback (test/Steam ej igangkort)
     return null;
   }
@@ -135,7 +136,12 @@
   }
   renderHud(null, true); // dold tills servern svarar
 
+  // Satts av main-processen: true bara medan dota2.exe kor. Annars ingen kontakt med servern.
+  var ACTIVE = false;
+  function setExpiresAt(v) { if (typeof v === 'string' && window.dhsOverlay && window.dhsOverlay.setExpiresAt) window.dhsOverlay.setExpiresAt(v); }
+
   function poll() {
+    if (!ACTIVE) return;
     var url = overlayUrl();
     if (!url) { renderHud(null, true); return; } // Steam ej igang -> Dota ej igang -> dold
     fetch(url, { headers: authHeader() })
@@ -143,6 +149,7 @@
       .then(function(data){
         if (lastPollErr) { olog('Kontakt med servern igen'); lastPollErr = null; }
         renderHud(data && data.hud, true);
+        if (data) setExpiresAt(data.expiresAt);
         if (data && data.id && data.id !== lastId) {
           lastId = data.id;
           if (data.kind === 'capture-request') { handleCaptureRequest(); return; }
@@ -174,6 +181,16 @@
   }
 
   olog('Sidan laddad: ' + (ACCOUNT_ID ? 'Steam-konto kant' : 'INGET Steam-konto') + ', server ' + (CONFIG.baseUrl || '(saknas i config.js)') + ', losenord ' + (CONFIG.password ? 'satt' : 'SAKNAS'));
+  if (window.dhsOverlay && window.dhsOverlay.setConfigExpiresAt) window.dhsOverlay.setConfigExpiresAt(String(CONFIG.expiresAt || ''));
+  if (window.dhsOverlay && window.dhsOverlay.onActive) {
+    window.dhsOverlay.onActive(function (v) {
+      if (v === ACTIVE) return;
+      ACTIVE = v;
+      if (v) poll(); else renderHud(null, true);
+    });
+  } else {
+    ACTIVE = true; // utan preload (t.ex. oppnad i en vanlig webblasare for test): som forr
+  }
   setInterval(poll, CONFIG.pollMs);
   poll();
 </script>

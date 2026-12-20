@@ -157,10 +157,10 @@ function snapshot(extra) {
       o[a] = Object.assign({}, state.captureRequests[a], { lastSentAgoSec: ago(state.captureRequests[a].lastSent) });
       return o;
     }, {}),
-    overlayPolls: Object.keys(state.overlayPolls).reduce((o, a) => {
-      o[a] = Object.assign({}, state.overlayPolls[a], { lastPollAgoSec: ago(state.overlayPolls[a].lastPoll) });
-      return o;
-    }, {}),
+    // Integritet: bara ANTAL overlays som hort av sig senaste minuten, aldrig vilka.
+    // Overlayn pollar bara nar Dota kor, men vem som har datorn igang ska inte
+    // kunna lasas ut har (beslut 2026-12-20).
+    overlaysActive: Object.keys(state.overlayPolls).filter(a => Date.now() - state.overlayPolls[a].lastPoll < 60000).length,
     captureSummary: {
       requested: requested,
       answered: answered,

@@ -5,6 +5,8 @@
 # Gor: laddar ner overlayn, installerar Node.js vid behov, installerar Electron,
 # lagger Dotas GSI-fil pa ratt stalle, startar overlayn automatiskt vid inloggning,
 # startar den nu och kontrollerar att servern kanner igen spelarens Steam-konto.
+# Overlayn tar bort sig sjalv (app, autostart, GSI-fil) senast 7 dagar efter
+# installationen, eller tidigare om ett datum ar satt i Playbooks Admin.
 param(
   [Parameter(Mandatory = $true)][string]$Base,
   [Parameter(Mandatory = $true)][string]$PassB64
@@ -33,7 +35,7 @@ Get-CimInstance Win32_Process -Filter "Name='electron.exe'" -ErrorAction Silentl
 # 2. Overlay-filerna + config.js (med serveradress och losenord)
 Step 'Laddar ner overlayn'
 try {
-  foreach ($f in @('main.js', 'preload.js', 'index.html', 'console-tail.js', 'package.json', 'package-lock.json')) {
+  foreach ($f in @('main.js', 'preload.js', 'index.html', 'console-tail.js', 'package.json', 'package-lock.json', 'uninstall-overlay.ps1')) {
     Get-Dhs ('/api/overlay-files/' + $f) (Join-Path $dir $f)
   }
   Get-Dhs '/api/overlay-config' (Join-Path $dir 'config.js')
@@ -72,6 +74,7 @@ Step 'Letar upp Dota 2'
 $steamPath = $null
 try { $steamPath = (Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamPath -replace '/', '\' } catch {}
 $dotaDir = $null
+$gsiPath = $null
 if ($steamPath) {
   $libs = @($steamPath)
   $vdf = Join-Path $steamPath 'steamapps\libraryfolders.vdf'
@@ -86,7 +89,8 @@ if ($dotaDir -and (Test-Path $dotaDir)) {
   $gsiDir = Join-Path $dotaDir 'cfg\gamestate_integration'
   New-Item -ItemType Directory -Force $gsiDir | Out-Null
   try {
-    Get-Dhs '/api/gsi-config' (Join-Path $gsiDir 'gamestate_integration_dhs.cfg')
+    $gsiPath = Join-Path $gsiDir 'gamestate_integration_dhs.cfg'
+    Get-Dhs '/api/gsi-config' $gsiPath
     Add-Result $true 'Dota-installationen hittad, GSI-filen inlagd (galler fran nasta Dota-start)'
   } catch { Add-Result $false ('GSI-filen kunde inte laddas ner: ' + $_.Exception.Message) }
 } else {
@@ -119,8 +123,24 @@ if ($acct -and $acct -ne 0) {
   Add-Result $false 'Hittade inget inloggat Steam-konto. Logga in i Steam och kor installationen igen.'
 }
 
-# 7. Autostart vid inloggning + starta nu
-if (Test-Path $exe) {
+# 7. Utgangsdatum: senast 7 dagar fran nu, tidigare om Admin satt ett datum.
+#    install.json laser overlayn vid varje start (och avinstallationen, for GSI-filens plats).
+$installedAt = Get-Date
+$expires = $installedAt.AddDays(7)
+try {
+  $srv = (Get-DhsJson '/api/admin/overlay').expiresAt
+  if ($srv) { $srvEnd = [datetime]::ParseExact($srv, 'yyyy-MM-dd', $null).AddDays(1).AddSeconds(-1); if ($srvEnd -lt $expires) { $expires = $srvEnd } }
+} catch {}
+@{ installedAt = $installedAt.ToUniversalTime().ToString('o'); gsiPath = $gsiPath } | ConvertTo-Json | Set-Content -Encoding UTF8 (Join-Path $dir 'install.json')
+$expiresTxt = $expires.ToString('yyyy-MM-dd HH:mm')
+if ($expires -le (Get-Date)) {
+  Add-Result $false 'Utgangsdatumet som ar satt i Playbooks Admin har redan passerat - overlayn skulle ta bort sig direkt. Be den som kor Playbook flytta datumet.'
+} else {
+  Add-Result $true ('Overlayn tar bort sig sjalv ' + $expiresTxt + ' (app, autostart och GSI-fil)')
+}
+
+# 8. Autostart vid inloggning + starta nu
+if ((Test-Path $exe) -and $expires -gt (Get-Date)) {
   Step 'Autostart och start'
   $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'DHS Overlay.lnk'
   $sh = New-Object -ComObject WScript.Shell
@@ -138,11 +158,11 @@ if (Test-Path $exe) {
   Start-Sleep -Seconds 4
   $running = Get-CimInstance Win32_Process -Filter "Name='electron.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase) }
-  if ($running) { Add-Result $true 'Overlayn kor och startar automatiskt nar du loggar in i Windows' }
+  if ($running) { Add-Result $true ('Overlayn kor och startar med Windows fram till ' + $expiresTxt + '. Den ar vilande och kontaktar inte servern nar Dota inte ar igang.') }
   else { Add-Result $false 'Overlayn startade inte' }
 }
 
-# 8. Sammanfattning
+# 9. Sammanfattning
 Write-Host ''
 Write-Host '================ RESULTAT ================' -ForegroundColor Yellow
 foreach ($r in $results) {
@@ -155,4 +175,4 @@ if (-not ($results | Where-Object { $_.Ok -eq $false })) {
   Write-Host 'Klart! Starta (om) Dota 2 sa laddas GSI-filen.' -ForegroundColor Green
 }
 Write-Host ''
-Write-Host 'Ta bort overlayn: radera mappen' $dir 'och genvagen "DHS Overlay" i Autostart.'
+Write-Host 'Ta bort overlayn tidigare: Playbook > Trupp > "Ta bort overlay" (en fil som tar bort allt).'
