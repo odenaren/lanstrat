@@ -230,7 +230,7 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
     <button class="nav-tab active" onclick="showPage('now')">Nu</button>
     <button class="nav-tab" onclick="showPage('match')">Ny strat</button>
     <button class="nav-tab" onclick="showPage('season')">Säsong</button>
-    <button class="nav-tab" onclick="showPage('league')">Liga</button>
+    <button class="nav-tab" id="nav-league" style="display:none" onclick="showPage('league')">Liga</button>
     <button class="nav-tab" onclick="showPage('home')">Trupp</button>
     <button class="nav-tab" onclick="showPage('admin')">Admin</button>
   </div>
@@ -811,6 +811,11 @@ function steamIdOwners() {
 }
 
 // ===================== NAV =====================
+// Ligan ar gomd infor LAN:et (forvirrande). Satt till true for att visa fliken
+// och "Gom fran ligan"-knappen i matchvyn igen. Sidan och datan finns kvar.
+const SHOW_LEAGUE = false;
+if (SHOW_LEAGUE) document.getElementById('nav-league').style.display = '';
+
 function showPage(id) {
   document.querySelectorAll('.page').forEach(p=>p.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(t=>t.classList.remove('active'));
@@ -3268,7 +3273,7 @@ async function openDetail(id) {
 
   var leagueToggleEl = document.getElementById('league-toggle-btn');
   if(leagueToggleEl) {
-    if(m.matchMode === 'season') {
+    if(SHOW_LEAGUE && m.matchMode === 'season') {
       leagueToggleEl.style.display = '';
       leagueToggleEl.textContent = m.hiddenFromLeague ? '↩ Räkna in i ligan igen' : '✕ Göm från ligan';
       leagueToggleEl.onclick = (function(mid, hidden){ return function(){ toggleLeagueHidden(mid, !hidden); }; })(id, !!m.hiddenFromLeague);
