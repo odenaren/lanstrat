@@ -2806,9 +2806,13 @@ async function saveAdminConfig() {
 // ===================== STATS =====================
 // Spelare som bytt namn under säsongen — statistik slås ihop under nya namnet
 var PLAYER_ALIASES = { 'tobbe': 'PUGGE', 'pugge': 'PUGGE' };
+// Ett namn per person: kanda smeknamn, sedan samma stavning som i spelarlistan oavsett versaler
+// (auto-fangade matcher sparade t.ex. "ELSA" och "FLABBEN" -> dubbla rader pa Sasong, rattat 2026-12-20)
 function normalizePlayer(name) {
   var key = (name || '').trim().toLowerCase();
-  return PLAYER_ALIASES[key] || name;
+  if(PLAYER_ALIASES[key]) return PLAYER_ALIASES[key];
+  var p = (players || []).find(function(x){ return (x.name || '').trim().toLowerCase() === key; });
+  return p ? p.name : name;
 }
 // Verifierat resultat fran OpenDota har foretrade over manuellt ifyllt
 function effResult(m) { return m.matchResult || m.result; }
@@ -2818,6 +2822,7 @@ async function loadStats() {
   var matches = [];
   var loadFailed = false;
   try { matches = await apiFetch('/matches'); } catch(e) { loadFailed = true; }
+  if(!players.length) { try { players = await apiFetch('/players'); } catch(e) {} } // behovs for att sla ihop stavningar
   if(loadFailed) {
     el.innerHTML = '<div style="color:#e74c3c;text-align:center;padding:48px">Kunde inte hämta matcher — försök ladda om sidan.</div>';
     return;
@@ -3447,11 +3452,12 @@ function mapOurRows(m, od) {
   players.forEach(function(p){ idsByAlias[p.name] = playerAccountIds(p); });
   var rows = [];
   (m.players||[]).forEach(function(p){
-    var ids = idsByAlias[p.name] || [];
+    var canon = normalizePlayer(p.name);
+    var ids = idsByAlias[canon] || idsByAlias[p.name] || [];
     var row = ids.length
       ? (od.players||[]).find(function(op){ return ids.indexOf(Number(op.account_id)) !== -1; })
       : null;
-    rows.push({ alias: p.name, od: row || null, draftHero: draft[p.name] || '?' });
+    rows.push({ alias: canon, od: row || null, draftHero: draft[p.name] || '?' });
   });
   return rows;
 }
