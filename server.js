@@ -3785,7 +3785,7 @@ async function updateHud(alias, match) {
       let level = 0;
       ch.levels.forEach((lv, i) => { if (low ? proj <= lv : proj >= lv) level = i + 1; });
       const next = level >= ch.levels.length ? null : ch.levels[level];
-      hud.ch = { v: fmtDuel(proj), target: next == null ? '✓' : (low ? '≤' : '') + fmtDuel(next), level, max: ch.levels.length, low };
+      hud.ch = { v: fmtDuel(proj), target: next == null ? '✓' : (low ? '≤' : '') + fmtDuel(next), level, max: ch.levels.length, low, n: proj };
     } else hud.ch = { v: '–', target: ((ch.op === '<=' || def.lowerBetter) ? '≤' : '') + fmtDuel(ch.levels[0]), level: 0, max: ch.levels.length, low: ch.op === '<=' || !!def.lowerBetter };
   } else if (ch) hud.ch = { later: true }; // matt som GSI inte ser (t.ex. hjalteskada) — avgors efter matchen
   // Duellen: score = procentenheter over den egna normala nivan (samma som lagesrapporterna)
@@ -3803,6 +3803,7 @@ async function updateHud(alias, match) {
     }
   } else if (d) hud.duel = { other: d.shadow || !d.b ? null : (d.a === alias ? d.b : d.a), shadow: !!(d.shadow || !d.b), me: null, them: null };
   gsiHud[alias] = hud;
+  recordLiveSample(alias, match, hud, s);
 }
 function currentHud(alias) {
   const h = gsiHud[alias];
@@ -3810,6 +3811,98 @@ function currentHud(alias) {
   // Dota igang (GSI har 30 s heartbeat) men ingen pagaende match: bara pricken, sa man ser att allt lever
   return gsiSeenAt[alias] && Date.now() - gsiSeenAt[alias] < 75000 ? { idle: true } : null;
 }
+// ── LIVESIDAN /live (2026-12-30) ─────────────────────────────────────────────────────
+// For den som inte spelar: stallning, dueller och utmaningar medan matchen pagar. Bygger pa
+// samma GSI-ticks och samma berakningar som overlayns live-rad (updateHud/duelScoreLive).
+// Bara minne: en omstart mitt i matchen tappar kurvorna, aktuella varden ar tillbaka vid nasta tick.
+// GSI visar bara vara egna spelare — om motstandarna finns bara lagets kills (map.radiant_score/dire_score).
+const gsiLive = {}; // Playbook-match-id -> { mid, team, at, clock, state, us, them, kills, players, duels }
+const LIVE_SAMPLE_S = 30; // en punkt per halv matchminut i duellkurvorna
+function trackLive(matchId, alias, dotaMid, team, body) {
+  const map = body.map || {}, p = body.player || {}, h = body.hero || {}, now = Date.now();
+  if (team !== 'radiant' && team !== 'dire') return;
+  let L = gsiLive[matchId];
+  const mid = dotaMid && dotaMid !== '0' ? dotaMid : null;
+  if (L && mid && L.mid && mid !== L.mid) {
+    if (now - L.at < 60000) return; // nagon spelar en annan Dota-match — lat inte den blandas in
+    L = null; // omstart av matchen med samma strat
+  }
+  if (!L) {
+    Object.keys(gsiLive).forEach(id => { if (now - gsiLive[id].at > 6 * 60 * 60 * 1000) delete gsiLive[id]; });
+    L = gsiLive[matchId] = { mid, team, clock: 0, us: null, them: null, kills: [], players: {}, duels: {} };
+  }
+  if (mid) L.mid = mid;
+  L.at = now; L.team = team; L.state = map.game_state || null; L.paused = !!map.paused;
+  L.clock = map.clock_time || 0;
+  if (map.win_team === 'radiant' || map.win_team === 'dire') L.winTeam = map.win_team;
+  const us = map[team + '_score'], them = map[(team === 'radiant' ? 'dire' : 'radiant') + '_score'];
+  if (typeof us === 'number' && typeof them === 'number' && (L.us == null || us + them > L.us + L.them)) {
+    L.us = us; L.them = them;
+    L.kills.push([Math.max(0, L.clock), us, them]);
+  }
+  if (!h.id || h.id < 0) return;
+  const items = [];
+  for (let i = 0; i < 6; i++) {
+    const n = body.items && body.items['slot' + i] && body.items['slot' + i].name;
+    if (n && n !== 'empty' && !/^item_recipe/.test(n)) items.push(n.replace(/^item_/, ''));
+  }
+  L.players[alias] = { at: now, heroId: h.id, heroName: h.name || null, clock: L.clock, kills: p.kills || 0, deaths: p.deaths || 0, assists: p.assists || 0,
+    last_hits: p.last_hits || 0, denies: p.denies || 0, gpm: p.gpm || 0, xpm: p.xpm || 0,
+    level: h.level || 0, alive: h.alive !== false, respawn: h.respawn_seconds || 0, hp: typeof h.health_percent === 'number' ? h.health_percent : null, items };
+}
+// Anropas av updateHud (var 5:e s per spelare): sparar projektionen och duellkurvan
+function recordLiveSample(alias, match, hud, s) {
+  const L = gsiLive[match.id];
+  const P = L && L.players[alias];
+  if (!P || Math.abs(P.clock - s.clock) > 30) return; // ticken kom fran en annan Dota-match (se trackLive)
+  L.lastCh = L.lastCh || {};
+  if (hud.ch) L.lastCh[alias] = hud.ch;
+  matchDuels(match).forEach((d, i) => {
+    if (d.a !== alias || !hud.duel || hud.duel.me == null || (!hud.duel.shadow && hud.duel.them == null)) return;
+    const arr = L.duels[i] || (L.duels[i] = []);
+    if (arr.length && s.clock - arr[arr.length - 1][0] < LIVE_SAMPLE_S) return;
+    arr.push([s.clock, hud.duel.me, hud.duel.shadow ? null : hud.duel.them]);
+  });
+}
+app.get('/api/live', async (req, res) => {
+  try {
+    const now = Date.now(), all = await readMatches();
+    // Stabil ordning (nyaste strat forst) sa sidan inte hoppar mellan tva samtidiga matcher
+    const live = all.filter(m => gsiLive[m.id] && now - gsiLive[m.id].at < 3 * 60 * 60 * 1000)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    const match = all.find(m => m.id === req.query.id) || live.find(m => now - gsiLive[m.id].at < 5 * 60 * 1000)
+      || all.find(m => m.id === liveMatchId) || live[0] || null;
+    const out = { now, matches: live.map(m => ({ id: m.id, name: m.name || 'Strat', players: Object.keys(m.currentDraft || m.draft || {}) })), match: null };
+    if (!match) return res.json(out);
+    const L = gsiLive[match.id] || null, draft = match.currentDraft || match.draft || {};
+    const slugByName = {};
+    Object.entries(await heroInternalNameMap().catch(() => ({}))).forEach(([k, v]) => { slugByName[v.toLowerCase()] = k; });
+    const players = Object.keys(draft).map(al => {
+      const s = L && L.players[al];
+      const ch = (match.challenges || []).find(c => c.alias === al), def = ch && CHALLENGE_CALIBRATED[ch.metric];
+      const internal = (s && s.heroName) || slugByName[String(draft[al] || '').toLowerCase()] || '';
+      return { alias: al, hero: draft[al], slug: internal.replace('npc_dota_hero_', '') || null, pos: (match.positions && match.positions[al]) || null, live: s || null,
+        challenge: ch ? { text: ch.text, label: def ? def.label : null, low: ch.op === '<=' || !!(def && def.lowerBetter), levels: challengeLevels(ch),
+          now: (L && L.lastCh && L.lastCh[al]) || null, value: s && def && s.clock > 180 ? roundRate(def, rateFromRow(def, hudRow(s))) : null,
+          result: (match.challengeResults || []).find(r => r.alias === al && r.matched) || null } : null };
+    }).sort((a, b) => (a.pos || 9) - (b.pos || 9));
+    const results = matchDuelResults(match);
+    const duels = await Promise.all(matchDuels(match).map(async (d, i) => {
+      const def = CHALLENGE_CALIBRATED[d.metric] || {}, who = [d.a, d.b].filter(Boolean), side = {};
+      for (const al of who) {
+        const sc = L && L.players[al] ? await duelScoreLive(d, al, L.players[al]).catch(() => null) : null;
+        if (sc) side[al] = { actual: sc.actual, score: sc.score, normal: d.target && d.target[al] != null ? roundRate(def, d.target[al] * sc.growth) : null };
+      }
+      const r = results[i];
+      return { a: d.a, b: d.b || null, shadow: !!d.shadow, label: def.label || d.metric, low: !!def.lowerBetter, side,
+        ready: who.every(al => side[al]), leader: who.every(al => side[al]) ? duelWinner(d, side) : null,
+        result: r && r.matched ? r : null, history: (L && L.duels[i]) || [] };
+    }));
+    out.match = { id: match.id, name: match.name || 'Strat', gameNumber: match.gameNumber || null, result: match.matchResult || match.result || null,
+      live: L ? { at: L.at, state: L.state, paused: L.paused, clock: L.clock, team: L.team, us: L.us, them: L.them, kills: L.kills, won: L.winTeam ? L.winTeam === L.team : null } : null, players, duels };
+    res.json(out);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
 let gsiTeamBySteamId = {}; // steamid64 -> 'radiant'|'dire', satt av varje GSI-payload; /api/overlay-capture behover veta vilken sida som ar fienden
 // capture-request-flodet (All Pick). done galler hela matchen; per spelare
 // (byAlias) egen throttle+attempts sa ALLA vara spelare i matchen tillfragas
@@ -3978,6 +4071,7 @@ app.post('/api/gsi', async (req, res) => {
       // Nu-sidan: lage per match (se /api/status live)
       ms.clock = (body.map && body.map.clock_time) || 0;
       ms.at = Date.now();
+      if (gAlias) trackLive(liveId, gAlias, dotaMid, myTeam, body); // livesidan /live
     }
 
     diag.gsi(body.player && body.player.steamid, state, body.map && body.map.matchid);
@@ -4272,6 +4366,7 @@ app.post('/api/gsi', async (req, res) => {
   } catch(e) { console.error('[GSI] Fel:', e.message); }
 });
 
+app.get('/live', (req, res) => res.sendFile(path.join(__dirname, 'public', 'live.html')));
 app.get('/tv', (req, res) => res.sendFile(path.join(__dirname, 'public', 'tv.html')));
 app.get('/pool', (req, res) => res.sendFile(path.join(__dirname, 'public', 'pool.html')));
 

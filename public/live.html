@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DHS - Live</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
+:root{--bg:#06080f;--surface:#0b1020;--surface2:#101a2c;--border:#1b2942;--gold:#2ce0e0;--gold-dim:#1c6a6a;
+  --text:#cfe6ec;--text-dim:#8299a4;--green:#33e6a6;--red:#ff5c72;--c1:#1fa8b0;--c2:#c98500;--foe:#e5566b;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Code",Consolas,monospace;}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:Inter,sans-serif;font-size:14px;min-height:100vh}
+header{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:12px 24px;background:var(--surface);border-bottom:1px solid var(--gold-dim)}
+header a{font-family:Rajdhani,sans-serif;font-size:22px;font-weight:700;letter-spacing:.12em;color:var(--gold);text-decoration:none}
+#conn{margin-left:auto;font-size:12px;color:var(--text-dim)}
+button{font-family:Rajdhani,sans-serif;font-size:14px;font-weight:600;letter-spacing:.04em;padding:5px 12px;border-radius:4px;border:1px solid var(--border);background:none;color:var(--text-dim);cursor:pointer}
+button.on{color:var(--gold);border-color:var(--gold-dim);background:rgba(44,224,224,.08)}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+main{max-width:1500px;margin:0 auto;padding:18px 24px 40px;display:grid;gap:16px;grid-template-columns:repeat(12,minmax(0,1fr))}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:16px 18px;min-width:0}
+.score{grid-column:span 5}.killcard{grid-column:span 7}.team{grid-column:span 12}.duels{grid-column:span 6}.chs{grid-column:span 6}.full{grid-column:span 12}
+@media(max-width:980px){main{padding:12px;gap:12px}.card{grid-column:span 12}header{padding:10px 12px}}
+h2{font-family:Rajdhani,sans-serif;font-size:17px;font-weight:700;letter-spacing:.06em;color:var(--gold);text-transform:uppercase}
+.hd{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap;margin-bottom:12px}
+.dim{color:var(--text-dim)}.sm{font-size:12px}.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.score{text-align:center;display:flex;flex-direction:column;justify-content:center;gap:6px}
+.pts{display:flex;justify-content:center;align-items:center;gap:20px;font-family:Rajdhani,sans-serif;font-weight:700}
+.pts b{font-size:76px;line-height:1}.pts div{min-width:92px}.pts small{display:block;font-size:14px;font-weight:600;letter-spacing:.05em;color:var(--text-dim)}
+.bar3{height:4px;border-radius:2px;margin-top:6px}
+.clock{font-size:26px}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--text-dim)}.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.row{display:grid;grid-template-columns:64px minmax(130px,1.2fr) 96px minmax(140px,3fr) 200px;gap:14px;align-items:center;padding:8px 0;border-top:1px solid var(--border)}
+.row:first-child{border-top:0}
+.pic{position:relative;width:64px;height:36px;border-radius:3px;overflow:hidden;background:var(--surface2)}
+.pic img{width:100%;height:100%;object-fit:cover;display:block}.dead .pic img{filter:grayscale(1) brightness(.45)}
+.pic span{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;color:#fff}
+.name{font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hp{height:4px;background:var(--surface2);border-radius:2px;margin-top:5px;overflow:hidden}.hp i{display:block;height:100%;background:var(--green)}
+.mbar{display:flex;align-items:center;gap:10px}.mbar i{display:block;height:16px;background:var(--c1);border-radius:0 4px 4px 0;min-width:2px;transition:width .6s}
+.items{display:flex;gap:3px}.items img{width:30px;height:22px;object-fit:cover;border-radius:2px;background:var(--surface2)}
+@media(max-width:760px){.row{grid-template-columns:64px 1fr auto;gap:6px 12px}.row .mbar{grid-column:1/-1}.row .items{display:none}.pts b{font-size:60px}}
+.duel,.ch{border-top:1px solid var(--border);padding:14px 0}.hd+.duel,.hd+.ch{border-top:0;padding-top:0}
+.lead{font-weight:600;font-size:15px}
+.dv{display:grid;grid-template-columns:110px 1fr 52px;gap:10px;align-items:center;margin-top:8px}
+.dv .trk{position:relative;height:16px}.dv .trk:before{content:"";position:absolute;left:50%;top:-4px;bottom:-4px;width:1px;background:var(--text-dim)}
+.dv .trk i{position:absolute;top:0;height:16px}
+.ct{position:relative;height:10px;background:var(--surface2);border-radius:5px;margin:26px 0 22px}
+.ct i{position:absolute;left:0;top:0;height:10px;border-radius:5px 4px 4px 5px;background:var(--c1);transition:width .6s}
+.ct u{position:absolute;top:-4px;height:18px;width:2px;background:var(--text);text-decoration:none}
+.ct span{position:absolute;transform:translateX(-50%);font-size:11px;white-space:nowrap;color:var(--text-dim);font-family:var(--mono)}
+.ct .lt{top:-22px}.ct .vt{top:16px}.ct .ok{color:var(--green)}
+.plot{position:relative}.plot svg{display:block;width:100%}.plot text{fill:var(--text-dim);font-size:11px;font-family:var(--mono)}
+.tip{position:absolute;pointer-events:none;background:var(--surface2);border:1px solid var(--border);border-radius:4px;padding:6px 9px;font-size:12px;white-space:nowrap;z-index:5}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header><a href="/" title="Till Playbook">DHS LIVE</a><span id="mname"></span><span id="tabs"></span><span id="conn" role="status">Ansluter…</span></header>
+<main id="main"></main>
+<script>
+// Fristaende livesida for den som inte spelar. Data: GET /api/live (se LIVESIDAN i server.js).
+var POLL_MS = 3000;
+var picked = new URLSearchParams(location.search).get('id');
+var metric = 'gpm', data = null, hovering = false, lastOk = 0;
+var METRICS = [['gpm', 'GPM'], ['xpm', 'XPM'], ['kills', 'Kills'], ['assists', 'Assists'], ['deaths', 'Deaths'], ['last_hits', 'Last hits']];
+var CDN = 'https://cdn.cloudflare.steamstatic.com/apps/dota2/images/dota_react/';
+
+function el(tag, cls, text){ var e = document.createElement(tag); if(cls) e.className = cls; if(text != null) e.textContent = text; for(var i = 3; i < arguments.length; i++) if(arguments[i]) e.appendChild(arguments[i]); return e; }
+function sv(v){ return v == null ? '–' : String(v).replace('.', ','); }
+function signed(v){ return (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v); }
+function mmss(s){ var n = Math.abs(Math.round(s)); return (s < 0 ? '−' : '') + Math.floor(n / 60) + ':' + String(n % 60).padStart(2, '0'); }
+function pic(src, alt){ var i = el('img'); i.alt = alt || ''; i.title = alt || ''; i.onerror = function(){ i.style.visibility = 'hidden'; }; i.src = src; return i; }
+function started(m){ return !!(m.live && /GAME_IN_PROGRESS|POST_GAME/.test(m.live.state || '')); }
+
+function over(m){ return !!m.result || !!(m.live && /POST_GAME/.test(m.live.state || '')); }
+function notYet(m){ return over(m) ? 'Inget utfall sparat' : 'Börjar när matchen är igång'; }
+
+function stateText(m){
+  var L = m.live;
+  if(m.result === 'win') return 'Vinst'; if(m.result === 'loss') return 'Förlust';
+  if(!L || !L.state) return 'Väntar på matchen';
+  if(/POST_GAME/.test(L.state)) return L.won == null ? 'Matchen är slut' : (L.won ? 'Vinst' : 'Förlust');
+  if(data.now - L.at > 75000) return 'Ingen data på ' + Math.round((data.now - L.at) / 60000) + ' min';
+  if(L.paused) return 'Pausad';
+  if(/GAME_IN_PROGRESS/.test(L.state)) return 'Pågår';
+  if(/PRE_GAME/.test(L.state)) return 'Strax igång';
+  if(/HERO_SELECTION|STRATEGY_TIME|TEAM_SHOWCASE/.test(L.state)) return 'Hjälteval';
+  return 'Laddar';
+}
+
+// Linjediagram med harkors + tooltip. series: [{name,color,pts:[[sek,v]],step}], ref: namn pa nollinjen
+function lineChart(o){
+  var box = el('div', 'plot'), W = Math.max(260, o.width), H = o.height, pl = 34, pr = 24, pt = 10, pb = 22;
+  var xs = [], ys = [0];
+  o.series.forEach(function(s){ s.pts.forEach(function(p){ xs.push(p[0]); ys.push(p[1]); }); });
+  var x0 = Math.min.apply(null, xs), x1 = Math.max(Math.max.apply(null, xs), x0 + 60);
+  var lo = Math.min.apply(null, ys), hi = Math.max.apply(null, ys), step = [1, 2, 5, 10, 20, 25, 50, 100].find(function(n){ return (hi - lo) / n <= 4; }) || 200;
+  lo = Math.floor(lo / step) * step; hi = Math.max(Math.ceil(hi / step) * step, lo + step);
+  function X(t){ return pl + (t - x0) / (x1 - x0) * (W - pl - pr); }
+  function Y(v){ return pt + (hi - v) / (hi - lo) * (H - pt - pb); }
+  var ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', o.label);
+  function add(tag, at, txt){ var e = document.createElementNS(ns, tag); Object.keys(at).forEach(function(k){ e.setAttribute(k, at[k]); }); if(txt != null) e.textContent = txt; svg.appendChild(e); return e; }
+  for(var v = lo; v <= hi; v += step){
+    var ref = o.ref && v === 0;
+    add('line', { x1: pl, x2: W - pr, y1: Y(v), y2: Y(v), stroke: ref ? '#8299a4' : '#1b2942', 'stroke-width': ref ? 1.5 : 1, 'stroke-dasharray': ref ? '6 4' : 'none' });
+    add('text', { x: pl - 6, y: Y(v) + 4, 'text-anchor': 'end' }, o.ref && v ? signed(v) : v);
+  }
+  var span = (x1 - x0) / 60, ms = [1, 2, 5, 10, 15, 20].find(function(n){ return span / n <= (W < 420 ? 4 : 7); }) || 30;
+  for(var m = Math.ceil(x0 / 60 / ms) * ms; m * 60 <= x1; m += ms) add('text', { x: X(m * 60), y: H - 5, 'text-anchor': 'middle' }, m + ' min');
+  o.series.forEach(function(s){
+    var d = '';
+    s.pts.forEach(function(p, i){ d += (i ? (s.step ? 'H' + X(p[0]) + 'V' + Y(p[1]) : 'L' + X(p[0]) + ' ' + Y(p[1])) : 'M' + X(p[0]) + ' ' + Y(p[1])); });
+    add('path', { d: d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+    var e = s.pts[s.pts.length - 1];
+    add('circle', { cx: X(e[0]), cy: Y(e[1]), r: 5, fill: s.color, stroke: '#0b1020', 'stroke-width': 2 });
+  });
+  var cross = add('line', { x1: 0, x2: 0, y1: pt, y2: H - pb, stroke: '#8299a4', 'stroke-width': 1, visibility: 'hidden' });
+  var tip = el('div', 'tip'); tip.style.display = 'none';
+  svg.addEventListener('pointermove', function(ev){
+    hovering = true;
+    var r = svg.getBoundingClientRect(), t = x0 + ((ev.clientX - r.left) / r.width * W - pl) / (W - pl - pr) * (x1 - x0);
+    t = Math.max(x0, Math.min(x1, t));
+    tip.textContent = ''; tip.appendChild(el('div', 'dim', mmss(t)));
+    o.series.forEach(function(s){
+      var p = s.pts[0]; s.pts.forEach(function(q){ if(q[0] <= t) p = q; });
+      tip.appendChild(el('div', '', s.name + ': ' + (o.ref ? signed(p[1]) : p[1])));
+    });
+    cross.setAttribute('x1', X(t)); cross.setAttribute('x2', X(t)); cross.setAttribute('visibility', 'visible');
+    tip.style.display = ''; tip.style.top = '6px';
+    var px = X(t) / W * r.width;
+    if(px > r.width / 2){ tip.style.left = 'auto'; tip.style.right = (r.width - px + 10) + 'px'; } else { tip.style.right = 'auto'; tip.style.left = (px + 10) + 'px'; }
+  });
+  svg.addEventListener('pointerleave', function(){ hovering = false; tip.style.display = 'none'; cross.setAttribute('visibility', 'hidden'); });
+  box.appendChild(svg); box.appendChild(tip);
+  return box;
+}
+function legend(list){
+  var l = el('div', 'legend');
+  list.forEach(function(s){ var k = el('i'); k.style.background = s.color; var w = el('span', '', null, k); w.appendChild(document.createTextNode(s.name)); l.appendChild(w); });
+  return l;
+}
+
+function scoreCard(m){
+  var L = m.live, c = el('section', 'card score');
+  function side(n, name, col){ var b = el('div', 'bar3'); b.style.background = col; return el('div', '', null, el('b', '', n == null ? '–' : n), el('small', '', name), b); }
+  c.appendChild(el('div', 'pts', null, side(L && L.us, 'DHS', 'var(--c1)'), el('span', 'dim', 'kills'), side(L && L.them, 'Motståndarna', 'var(--foe)')));
+  if(started(m)) c.appendChild(el('div', 'clock num', mmss(L.clock)));
+  c.appendChild(el('div', 'dim', stateText(m) + (L && L.team ? ' · vi är ' + (L.team === 'radiant' ? 'Radiant' : 'Dire') : '')));
+  return c;
+}
+function killCard(m, w){
+  var L = m.live, c = el('section', 'card killcard'), S = [{ name: 'DHS', color: '#1fa8b0', step: true }, { name: 'Motståndarna', color: '#e5566b', step: true }];
+  c.appendChild(el('div', 'hd', null, el('h2', '', 'Kills över tid'), legend(S)));
+  if(!started(m) || !L.kills.length){ c.appendChild(el('p', 'dim', over(m) ? 'Ingen killkurva sparad för den här matchen.' : 'Kurvan ritas när matchen är igång.')); return c; }
+  var late = L.kills[0][1] + L.kills[0][2] > 1;
+  S.forEach(function(s, i){
+    s.pts = (late ? [] : [[0, 0]]).concat(L.kills.map(function(k){ return [k[0], k[i + 1]]; }));
+    s.pts.push([Math.max(L.clock, s.pts[s.pts.length - 1][0]), s.pts[s.pts.length - 1][1]]);
+  });
+  c.appendChild(lineChart({ series: S, width: w, height: 190, label: 'Kills per lag över tid. DHS ' + L.us + ', motståndarna ' + L.them }));
+  if(late) c.appendChild(el('p', 'dim sm', 'Kurvan börjar vid ' + mmss(L.kills[0][0]) + ' — servern såg inte matchen innan dess.'));
+  return c;
+}
+function teamCard(m){
+  var c = el('section', 'card team'), hd = el('div', 'hd', null, el('h2', '', 'Spelarna'));
+  var label = METRICS.find(function(x){ return x[0] === metric; })[1];
+  METRICS.forEach(function(x){ var b = el('button', x[0] === metric ? 'on' : '', x[1]); b.setAttribute('aria-pressed', x[0] === metric); b.onclick = function(){ metric = x[0]; render(); }; hd.appendChild(b); });
+  c.appendChild(hd);
+  var ps = m.players.slice(), low = metric === 'deaths';
+  function val(p){ return p.live ? p.live[metric] : null; }
+  ps.sort(function(a, b){ if(!a.live || !b.live) return (b.live ? 1 : 0) - (a.live ? 1 : 0); return low ? val(a) - val(b) : val(b) - val(a); });
+  var max = Math.max.apply(null, ps.map(function(p){ return val(p) || 0; }).concat([1])), list = el('div');
+  ps.forEach(function(p){
+    var s = p.live, dead = s && !s.alive, r = el('div', 'row' + (dead ? ' dead' : '')), im = el('div', 'pic');
+    if(p.slug) im.appendChild(pic(CDN + 'heroes/' + p.slug + '.png', p.hero));
+    if(dead && s.respawn > 0) im.appendChild(el('span', 'num', s.respawn + 's'));
+    r.appendChild(im);
+    var info = el('div', '', null, el('div', 'name', p.alias), el('div', 'dim sm', (p.hero || '') + (s ? ' · nivå ' + s.level : '') + (dead ? ' · död' : '')));
+    if(s && s.hp != null){ var hp = el('div', 'hp', null, el('i')); hp.title = s.hp + ' % HP'; hp.firstChild.style.width = s.hp + '%'; info.appendChild(hp); }
+    r.appendChild(info);
+    if(!s){ var no = el('div', 'dim sm', over(m) ? 'Ingen livedata sparad' : 'Ingen livedata från den här datorn'); no.style.gridColumn = 'span 3'; r.appendChild(no); list.appendChild(r); return; }
+    r.appendChild(el('div', '', null, el('div', 'num', s.kills + '/' + s.deaths + '/' + s.assists), el('div', 'dim sm', 'K/D/A')));
+    var bar = el('i'); bar.style.width = 'calc((100% - 110px) * ' + (val(p) / max) + ')';
+    r.appendChild(el('div', 'mbar', null, bar, el('span', 'num', val(p)), el('span', 'dim sm', label)));
+    var it = el('div', 'items'); s.items.forEach(function(n){ it.appendChild(pic(CDN + 'items/' + n + '.png', n.replace(/_/g, ' '))); });
+    r.appendChild(it);
+    list.appendChild(r);
+  });
+  c.appendChild(list);
+  return c;
+}
+function duelCard(m, w){
+  var c = el('section', 'card duels');
+  c.appendChild(el('div', 'hd', null, el('h2', '', 'Dueller')));
+  if(!m.duels.length) c.appendChild(el('p', 'dim', 'Inga dueller i den här matchen.'));
+  m.duels.forEach(function(d){
+    var x = el('div', 'duel'), who = [d.a, d.b].filter(Boolean), cols = ['#1fa8b0', '#c98500'], side = d.result || d.side, lead;
+    if(d.result) lead = d.shadow ? (d.result.winner ? d.a + ' slog sin skugga' : 'Skuggan vann') : (d.result.winner ? d.result.winner + ' vann duellen' : 'Oavgjort');
+    else if(!d.ready) lead = started(m) && !over(m) ? 'Läget visas efter tre minuter, när alla duellanter skickar data' : notYet(m);
+    else lead = d.shadow ? (d.leader ? d.a + ' slår sin skugga just nu' : 'Skuggan leder') : (d.leader ? d.leader + ' leder' : 'Dött lopp');
+    x.appendChild(el('div', 'lead', lead));
+    x.appendChild(el('div', 'dim sm', (d.shadow ? d.a + ' mot sin egen normala nivå' : d.a + ' mot ' + d.b) + ' · ' + d.label + (d.low ? ' (lägre är bättre)' : '')));
+    if(d.result || d.ready){
+      var span = Math.max.apply(null, [30].concat(who.map(function(a){ return Math.abs(side[a].score); })));
+      who.forEach(function(a, i){
+        var s = side[a], b = el('i'), wd = Math.abs(s.score) / span * 50;
+        b.style.background = cols[i]; b.style.width = wd + '%'; b.style.left = (s.score < 0 ? 50 - wd : 50) + '%'; b.style.borderRadius = s.score < 0 ? '4px 0 0 4px' : '0 4px 4px 0';
+        x.appendChild(el('div', 'dv', null, el('div', '', null, el('div', 'name', a), el('div', 'dim sm num', sv(s.actual))), el('div', 'trk', null, b), el('div', 'num', signed(s.score))));
+        if(s.normal != null) x.lastChild.title = 'Normalt ' + sv(s.normal) + ' vid den här minuten';
+      });
+    }
+    // Slutpunkten = samma varde som staplarna ovanfor
+    if(d.ready && !d.result && d.history.length && m.live.clock > d.history[d.history.length - 1][0]) d.history.push([m.live.clock].concat(who.map(function(a){ return d.side[a].score; })));
+    if(d.history.length > 1){
+      var S = who.map(function(a, i){ return { name: a, color: cols[i], pts: d.history.map(function(h){ return [h[0], h[i + 1]]; }) }; });
+      if(who.length > 1){ var lg = legend(S); lg.style.margin = '10px 0 2px'; x.appendChild(lg); }
+      x.appendChild(lineChart({ series: S, ref: true, width: w, height: 130, label: 'Duellens läge över tid mot normal nivå' }));
+    }
+    c.appendChild(x);
+  });
+  if(m.duels.length) c.appendChild(el('p', 'dim sm', 'Mittlinjen (0) är spelarens egen normala nivå på hjälten. +20 = tjugo procentenheter bättre än vanligt.'));
+  return c;
+}
+function chCard(m){
+  var c = el('section', 'card chs'), any = false;
+  c.appendChild(el('div', 'hd', null, el('h2', '', 'Utmaningar')));
+  m.players.forEach(function(p){
+    var h = p.challenge; if(!h) return; any = true;
+    var x = el('div', 'ch'), r = h.result, n = h.now, val = r ? r.actual : (n && n.n != null ? n.n : null), lvl = r ? r.level : (n && n.level) || 0, mx = h.levels.length;
+    var st = r ? (lvl ? 'Klarade nivå ' + lvl + ' av ' + mx : 'Inte klarad')
+      : n && n.later ? 'Avgörs efter matchen'
+      : val == null ? (started(m) && !over(m) ? 'Läget visas efter tre minuter' : notYet(m))
+      : (lvl ? 'Ligger på nivå ' + lvl + ' av ' + mx : 'Under nivå 1 just nu');
+    x.appendChild(el('div', 'lead', p.alias + ': ' + st));
+    x.appendChild(el('div', 'dim sm', h.text));
+    if(h.label && mx && !(n && n.later && !r)){
+      var top = Math.max.apply(null, h.levels.concat([val || 0])) * 1.12 || 1;
+      var P = function(v){ var q = Math.max(0, Math.min(1, v / top)); return (h.low ? 1 - q : q) * 100; };
+      var t = el('div', 'ct');
+      if(val != null){ var f = el('i'); f.style.width = P(val) + '%'; t.appendChild(f); }
+      h.levels.forEach(function(v, i){
+        var u = el('u'); u.style.left = P(v) + '%'; t.appendChild(u);
+        var s = el('span', 'lt' + (val != null && lvl > i ? ' ok' : ''), (val != null && lvl > i ? '✓' : '') + (h.low ? '≤' : '') + sv(v)); s.style.left = P(v) + '%'; t.appendChild(s);
+      });
+      if(val != null){ var vt = el('span', 'vt', (r ? 'blev ' : 'pekar mot ') + sv(val)); vt.style.left = Math.max(14, Math.min(86, P(val))) + '%'; t.appendChild(vt); }
+      x.appendChild(t);
+      x.appendChild(el('div', 'dim sm', h.label + (r || h.value == null ? '' : ' · just nu ' + sv(h.value)) + (h.low ? ' · lägre är bättre, höger är bäst' : '')));
+    }
+    c.appendChild(x);
+  });
+  c.appendChild(el('p', 'dim sm', any ? '”Pekar mot” är väntat slutvärde om takten håller i sig. Utfallet räknas först när matchen är slut.' : 'Inga utmaningar i den här matchen.'));
+  return c;
+}
+function render(){
+  var main = document.getElementById('main'), tabs = document.getElementById('tabs'), m = data && data.match;
+  tabs.textContent = '';
+  if(data && data.matches.length > 1) data.matches.forEach(function(x){
+    var b = el('button', m && x.id === m.id ? 'on' : '', x.name); b.title = x.players.join(', '); b.style.marginRight = '6px';
+    b.onclick = function(){ picked = x.id; history.replaceState(null, '', '/live?id=' + encodeURIComponent(x.id)); poll(); }; tabs.appendChild(b);
+  });
+  document.getElementById('mname').textContent = m && data.matches.length < 2 ? m.name : '';
+  main.textContent = ''; hovering = false;
+  if(!m){ main.appendChild(el('section', 'card full', 'Ingen match än. Sidan startar av sig själv när en strat finns och matchen börjar.')); return; }
+  var inner = main.clientWidth - 2 * parseFloat(getComputedStyle(main).paddingLeft), one = window.innerWidth <= 980;
+  main.appendChild(scoreCard(m));
+  main.appendChild(killCard(m, one ? inner - 38 : (inner - 16) * 7 / 12 - 38));
+  main.appendChild(teamCard(m));
+  main.appendChild(duelCard(m, one ? inner - 38 : (inner - 16) / 2 - 38));
+  main.appendChild(chCard(m));
+}
+var busy = false;
+async function poll(){
+  if(busy) return; busy = true;
+  var conn = document.getElementById('conn');
+  try {
+    var r = await fetch('/api/live' + (picked ? '?id=' + encodeURIComponent(picked) : ''));
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    data = await r.json(); lastOk = Date.now();
+    conn.textContent = 'Uppdateras live'; conn.style.color = '';
+    if(!hovering) render(); // rita inte om under en tooltip
+  } catch(e) { conn.textContent = 'Tappat kontakten med servern' + (lastOk ? ' — visar läget kl. ' + new Date(lastOk).toLocaleTimeString('sv-SE') : ''); conn.style.color = 'var(--red)'; }
+  busy = false;
+}
+var rz; window.addEventListener('resize', function(){ clearTimeout(rz); rz = setTimeout(function(){ if(data) render(); }, 150); });
+setInterval(function(){ if(!document.hidden) poll(); }, POLL_MS);
+document.addEventListener('visibilitychange', function(){ if(!document.hidden) poll(); });
+poll();
+</script>
+</body>
+</html>

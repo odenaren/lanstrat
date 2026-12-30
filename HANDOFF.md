@@ -35,6 +35,8 @@ git-identitet finns på datorn). Pusha till `dev` enligt `CLAUDE.md`.
 - **Bex & Bogg** tillagd (app-id 147, slug `bex`, Support/Offlane). Appens hjälte-id är interna, inte OpenDotas.
 - **Positioner 1–5 i stratten** (2026-12-20): AI:n ger `positions` i DRAFT_JSON, valideras (1–5, unika), sparas som `match.positions`, visas som "Pos N"-chip i spelarraderna (sorterade efter position) och som "· Pos N" i TV:ns hjälteavslöjande (i positionsordning). Verifierat med riktig generering på dhs27: positionerna sparades och stämde med strategitexten. Skärmbild av chipen i Ny strat-vyn och TV:n är inte tagen.
 
+- **Livesida `/live`** (2026-12-30, fliken Live): ställning, killkurva, spelarna, dueller och utmaningar för den som inte spelar. Samma beräkningar som overlayns live-rad (`trackLive`/`recordLiveSample`/`GET /api/live`). Testad med simulerad GSI lokalt, **inte i en riktig match** — kontrollera att `map.radiant_score`/`dire_score` finns i payloaden (annars visas "–" för kills). En omstart mitt i matchen tappar kurvorna.
+
 **Kvar / öppet inför LAN:et:**
 - Rutigaskjortan, Flabben, PUGGE och Robin Hood bör slå på "Expose Public Match Data" (personliga nivåer + bredare pooler). SKIIPA saknar Steam-id. Robin Hood har tom hjältepool.
 - Elsa behöver köra om installationen från Trupp för att få live-raden. Oskars egen overlay körs från projektmappen och autostartar inte — kör installationen från Trupp även där.
