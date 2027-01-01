@@ -99,6 +99,7 @@ Lokala scripts läser `.env` i repo-roten (skyddad av `.gitignore`). Prod-histor
 | `public/tv.html` | Cinematisk TV: hero reveals m. TTS, hype, fight card, studiosändning ("Eftersnack"). Polling mot `/api/status` med `replayToken`/`studioToken` |
 | `public/live.html` | Livesida (`/live`) för den som inte spelar: kills, spelarna, dueller, utmaningar. Pollar `GET /api/live` var 3:e s; data ur GSI, bara i minnet (`gsiLive` i server.js) |
 | `public/pool.html` | Hero pool-import (`/pool`, egen JSONBin-bin). **Används sannolikt inte längre** (2026-07-11) — Hero Pool Manager-sidan i `index.html` är den aktiva ytan för spelarnas hjältepooler. Bygg inte nya funktioner här utan att fråga först. |
+| `public/lyssna.html` | `/lyssna`: castern i egna hörlurar via webbläsaren. Ljudet kommer från laneight via `/api/caster-audio` och `/api/caster-stream`. `caster-mix.js` är en kopia av mixningen i laneights `gui.html` |
 | `generate-studio.js` | CLI: generera studioanalys per länkad match (samma logik finns i server.js — håll prompterna synkade) |
 | `analyze-match.js` | Äldre trerosts-recap → fristående HTML m. inbäddad base64-audio |
 | `link-matches.js` | Dry-run: föreslå koppling OpenDota-match ↔ strategi (45 min-fönster, strategi före match) |
@@ -148,6 +149,7 @@ Viktigt: `strategy` = originalet, bevaras alltid. Draftändringar efter bans **a
 - **Varför inte disk:** Railways filsystem är efemärt vid varje deploy (`public/studio/` skulle nollställas). JSONBin ligger utanför appens filsystem och överlever alltid.
 - **Varför en bin per replik, inte en delad bin per match:** verifierat mot API:t (inte antaget) — JSONBins nginx-proxy svarar 413 på requests över exakt 1MiB (1 048 576 bytes), oavsett vad "10MB Pro-bin" faktiskt syftar på (troligen lagring, inte uppladdningsstorlek). En hel matchs ljud (flera MB) får aldrig plats i ett enda POST/PUT. `STUDIO_MAX_BIN_BYTES` i server.js sätter taket till 900KB per bin (marginal under 1MiB) — överskrids det kastas ett tydligt fel istället för 413 eller tyst korruption.
 - Panelen är **neutrala broadcasters**: får aldrig säga "our team/we/us" — refererar till "the DHS squad", smeknamn etc. (regeln ligger i prompten i server.js OCH generate-studio.js — håll dem synkade)
+- **Live-castern (valfritt):** laneight skickar det den sagt under matchen till `POST /api/caster-log`, och `caster-recap.js` gör det till ett stycke i prompten (delas av server.js och generate-studio.js). Ligger bara i minnet; castern skickar om efter en omstart. Utan logg är prompten oförändrad.
 - Bakgrundsljud under studiosändningen: `tv.html` väljer slumpmässigt en av `studio-bg-1`/`studio-bg-2` (`public/sounds/music/studio_background_*.mp3`, loopar), tonar in på `STUDIO_BG_TARGET_VOLUME` (lågt — dialogtungt innehåll, får aldrig konkurrera med rösterna)
 
 ## Personliga utmaningar

@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { identifyTopbarHeroes, evaluateSlots, confidentHeroes, mergeBestSlots } = require('./topbar-match');
 const { readBannedHeroes } = require('./ban-log-match');
+const { cleanCasterLog, casterPromptSection } = require('./caster-recap'); // vad live-castern sa, till eftersnacket
 const diag = require('./diag'); // sjalvdiagnostik for draftavlasningen, se GET /api/diag
 
 const app = express();
@@ -925,6 +926,7 @@ async function generateStudioForMatch(strategyMatch, force) {
       + 'Use them for storyline continuity across the season: streaks, revenge games, firsts, deja vu. Weave in the 1-2 '
       + 'that genuinely fit tonight\'s story — never recite the list, and NEVER invent season facts beyond these:\n' + seasonContext : '')
     + (recentAngles.length ? '\n\nANGLES ALREADY USED in recent recaps tonight (find DIFFERENT threads): ' + recentAngles.join('; ') : '')
+    + casterPromptSection(casterLogs[String(odId)])
     + '\n\nFormat: 10-14 dialogue lines. HOST opens with a short scene-setting line and closes the segment. '
     + 'Both analysts must speak multiple times, and at least once react directly to what the OTHER analyst just said. '
     + 'Written to be SPOKEN: short sentences, ellipses for pauses, at most one CAPS-emphasized word per line. English.'
@@ -992,6 +994,7 @@ async function generateStudioForMatch(strategyMatch, force) {
     segments: segments,
     angles: recap.angles || [],
     challengeResults: challengeResults,
+    casterLines: (casterLogs[String(odId)] || []).length, // 0 = castern var inte igang
     pivotalFightStart: pivotalFight ? pivotalFight.start : null
   };
 
@@ -3883,8 +3886,49 @@ function trackStreak(alias, body) {
 app.get('/api/streaks', (req, res) => {
   const after = Number(req.query.after) || 0;
   res.json({ lastId: streakLastId, events: streakEvents.filter(e => e.id > after),
-    players: Object.keys(gsiSeenAt).filter(a => Date.now() - gsiSeenAt[a] < 75000) });
+    players: Object.keys(gsiSeenAt).filter(a => Date.now() - gsiSeenAt[a] < 75000),
+    listeners: casterListeners.size,
+    casterLog: Object.fromEntries(Object.entries(casterLogs).map(([id, l]) => [id, l.length])) });
 });
+// ── CASTERN I HORLURARNA (/lyssna) ───────────────────────────────────────────────────
+// Castern laddar upp varje ljud, lyssnarna far ett id via SSE och hamtar det. Bara minne, de
+// senaste ljuden. Inget laddas upp nar ingen lyssnar (listeners ovan).
+const casterListeners = new Set();
+const casterAudio = new Map(); // id -> mp3
+let casterAudioId = 0;
+app.get('/api/caster-stream', (req, res) => {
+  res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
+  res.write(':\n\n');
+  casterListeners.add(res);
+  const beat = setInterval(() => res.write(':\n\n'), 20000); // haller anslutningen oppen genom proxyn
+  res.on('close', () => { clearInterval(beat); casterListeners.delete(res); });
+});
+app.post('/api/caster-audio', express.raw({ type: 'audio/mpeg', limit: '2mb' }), (req, res) => {
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'audio/mpeg kravs' });
+  casterAudioId = Math.max(casterAudioId + 1, Date.now());
+  casterAudio.set(String(casterAudioId), req.body);
+  if (casterAudio.size > 12) casterAudio.delete(casterAudio.keys().next().value);
+  for (const l of casterListeners) l.write('data: {"id":"' + casterAudioId + '"}\n\n');
+  res.json({ listeners: casterListeners.size });
+});
+app.get('/api/caster-audio/:id', (req, res) => {
+  const mp3 = casterAudio.get(req.params.id);
+  if (!mp3) return res.status(404).end();
+  res.set('Cache-Control', 'no-store').type('audio/mpeg').send(mp3);
+});
+
+// Vad castern sagt, per Dota-match. Bara minne: castern ser i casterLog ovan vad som saknas
+// (t.ex. efter en omstart) och skickar da om hela matchen fran sin egen fil.
+const casterLogs = {}; // dotaMatchId -> rader, se caster-recap.js
+app.post('/api/caster-log', (req, res) => {
+  const id = String(req.body.matchId || ''), entries = cleanCasterLog(req.body.entries);
+  if (!/^\d{5,15}$/.test(id) || !entries) return res.status(400).json({ error: 'matchId och entries kravs' });
+  casterLogs[id] = entries;
+  const ids = Object.keys(casterLogs).sort((a, b) => a - b); // Dotas matchid okar, sa aldst forst
+  ids.slice(0, -15).forEach(old => delete casterLogs[old]);
+  res.json({ ok: true, count: entries.length });
+});
+app.get('/api/caster-log/:odId', (req, res) => res.json(casterLogs[req.params.odId] || []));
 
 app.get('/api/live', async (req, res) => {
   try {
@@ -4390,6 +4434,7 @@ app.post('/api/gsi', async (req, res) => {
 });
 
 app.get('/live', (req, res) => res.sendFile(path.join(__dirname, 'public', 'live.html')));
+app.get('/lyssna', (req, res) => res.sendFile(path.join(__dirname, 'public', 'lyssna.html')));
 app.get('/tv', (req, res) => res.sendFile(path.join(__dirname, 'public', 'tv.html')));
 app.get('/pool', (req, res) => res.sendFile(path.join(__dirname, 'public', 'pool.html')));
 

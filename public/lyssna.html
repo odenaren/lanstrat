@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>DHS - Lyssna</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@600;700&family=Inter:wght@400;500;600&display=swap');
+:root{--bg:#06080f;--surface:#0b1020;--border:#1b2942;--gold:#2ce0e0;--gold-dim:#1c6a6a;--text:#cfe6ec;--text-dim:#8299a4;--green:#33e6a6;--red:#ff5c72}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font:16px/1.5 Inter,sans-serif;min-height:100vh;display:grid;place-items:center;padding:16px}
+main{width:100%;max-width:440px;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:28px 24px;display:grid;gap:18px}
+h1{font:700 26px/1.2 Rajdhani,sans-serif;letter-spacing:.06em;color:var(--gold)}
+p{color:var(--text-dim);font-size:14px}
+button{font:700 20px Rajdhani,sans-serif;letter-spacing:.05em;padding:14px;border-radius:4px;border:1px solid var(--gold);background:var(--gold);color:var(--bg);cursor:pointer}
+button.on{background:none;color:var(--gold);border-color:var(--gold-dim)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--text);outline-offset:3px}
+label{display:grid;gap:8px;font-size:14px}
+input{width:100%;accent-color:var(--gold)}
+#status{color:var(--text);font-weight:500}#status::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:9px;background:var(--text-dim)}
+#status.ok::before{background:var(--green)}#status.bad::before{background:var(--red)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Castern i hörlurarna</h1>
+  <p>Tryck på Lyssna och låt fliken vara öppen medan du spelar. Ljudet hörs tillsammans med Dota.</p>
+  <button id="btn">Lyssna</button>
+  <div id="status" role="status">Avstängt</div>
+  <label>Volym <input id="vol" type="range" min="0" max="100" value="70"></label>
+  <p>Stäng fliken eller tryck på Stäng av när du inte vill höra mer.</p>
+</main>
+<script src="/caster-mix.js"></script>
+<script>
+// Spelar det castern (laneight) skickar via /api/caster-stream. Helt fristaende fran resten av appen.
+// Web Audio och inte <audio>: sidans CSP (media-src 'self') slapper inte igenom mixat ljud som blob.
+const btn = document.getElementById('btn'), vol = document.getElementById('vol'), statusEl = document.getElementById('status');
+let on = false, es = null, retry = null, queue = [], playing = false, current = null, ctx = null, gain = null, freeLock = null;
+
+try { vol.value = localStorage.getItem('casterVol') || 70; } catch (e) {}
+vol.oninput = () => { if (gain) gain.gain.value = vol.value / 100; try { localStorage.setItem('casterVol', vol.value); } catch (e) {} };
+
+function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = cls || ''; }
+
+// Gar mixningen inte att gora spelas originalet
+async function load(id) {
+  const res = await fetch('/api/caster-audio/' + id);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const bytes = await res.arrayBuffer();
+  let out = bytes;
+  try { out = await (await mixVoice(bytes.slice(0))).arrayBuffer(); } catch (e) { console.warn('Spelar utan mixning:', e); }
+  return ctx.decodeAudioData(out);
+}
+
+// Kort ton: visar att ljudet fungerar
+function beep() {
+  const b = ctx.createBuffer(1, ctx.sampleRate * 0.2, ctx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = 0.18 * Math.sin(2 * Math.PI * 660 * i / ctx.sampleRate) * Math.sin(Math.PI * i / d.length);
+  return b;
+}
+
+async function playNext() {
+  if (playing) return;
+  playing = true;
+  while (on && queue.length) {
+    try {
+      const buffer = await queue.shift();
+      if (!on) break;
+      if (ctx.state !== 'running') await ctx.resume();
+      await new Promise(done => {
+        current = new AudioBufferSourceNode(ctx, { buffer });
+        current.onended = done;
+        current.connect(gain);
+        current.start();
+      });
+    } catch (e) { console.warn('Ett ljud hoppades over:', e); }
+  }
+  current = null;
+  playing = false;
+}
+
+function connect() {
+  clearTimeout(retry);
+  if (!on) return;
+  es = new EventSource('/api/caster-stream');
+  es.onopen = () => setStatus('Ansluten. Väntar på castern.', 'ok');
+  es.onmessage = e => {
+    const sound = load(JSON.parse(e.data).id);
+    sound.catch(() => {}); // felet tas om hand i playNext
+    queue.push(sound); playNext();
+  };
+  es.onerror = () => { // EventSource ger upp vid t.ex. 502 under en omstart, sa forsok sjalv igen
+    setStatus('Tappade kontakten, försöker igen.', 'bad');
+    es.close(); clearTimeout(retry); retry = setTimeout(connect, 3000);
+  };
+}
+
+btn.onclick = () => {
+  on = !on;
+  btn.textContent = on ? 'Stäng av' : 'Lyssna';
+  btn.className = on ? 'on' : '';
+  if (on) {
+    setStatus('Ansluter.');
+    if (!ctx) { ctx = new AudioContext(); gain = new GainNode(ctx, { gain: vol.value / 100 }); gain.connect(ctx.destination); }
+    ctx.resume();
+    queue = [beep()]; playNext(); connect();
+    if (navigator.locks) navigator.locks.request('dhs-lyssna', { mode: 'shared' }, () => new Promise(r => { freeLock = r; })); // hindrar att fliken fryses i bakgrunden
+  } else {
+    clearTimeout(retry); if (es) es.close(); queue = []; if (current) current.stop();
+    setStatus('Avstängt');
+    if (freeLock) freeLock();
+    ctx.suspend();
+  }
+};
+</script>
+</body>
+</html>

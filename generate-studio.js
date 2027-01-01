@@ -24,6 +24,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { casterPromptSection } = require('./caster-recap');
 
 const envFile = path.join(__dirname, '.env');
 if (fs.existsSync(envFile)) {
@@ -434,6 +435,16 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
   try { seasonContext = buildSeasonContext(allMatches, strategyMatch, ARCHETYPE_LABELS); }
   catch (e) { console.error('  SeasonContext: ' + e.message); }
 
+  // Vad live-castern sa ligger i minnet pa servern. Valfritt: utan losenord eller logg blir det som forut.
+  let casterLog = [];
+  if (process.env.DHS27_PASSWORD) {
+    try {
+      const cRes = await fetch((process.env.PUBLIC_URL || 'https://dhs27.up.railway.app') + '/api/caster-log/' + odId,
+        { headers: { Authorization: 'Basic ' + Buffer.from('x:' + process.env.DHS27_PASSWORD).toString('base64') } });
+      if (cRes.ok) casterLog = await cRes.json();
+    } catch (e) { console.error('Casterloggen:', e.message); }
+  }
+
   const prompt = 'You are writing the post-match STUDIO segment for an esports broadcast at a private Dota 2 LAN (Dreamhack Limhamn). '
     + 'Three voices on the panel: HOST (curious, guides the conversation, asks real questions, occasionally challenges), '
     + 'ANALYST1 (female, the strategic mind: big picture, momentum, macro decisions, what the teams were TRYING to do) and '
@@ -467,6 +478,7 @@ async function generateForMatch(strategyMatch, heroes, allMatches) {
       + 'Use them for storyline continuity across the season: streaks, revenge games, firsts, deja vu. Weave in the 1-2 '
       + 'that genuinely fit tonight\'s story — never recite the list, and NEVER invent season facts beyond these:\n' + seasonContext : '')
     + (recentAngles.length ? '\n\nANGLES ALREADY USED in recent recaps tonight (find DIFFERENT threads): ' + recentAngles.join('; ') : '')
+    + casterPromptSection(casterLog)
     + '\n\nFormat: 10-14 dialogue lines. HOST opens with a short scene-setting line and closes the segment. '
     + 'Both analysts must speak multiple times, and at least once react directly to what the OTHER analyst just said. '
     + 'Written to be SPOKEN: short sentences, ellipses for pauses, at most one CAPS-emphasized word per line. English.'
