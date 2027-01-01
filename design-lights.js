@@ -33,7 +33,7 @@ const events = Object.keys(lines).map(ev => ({
   sampleLine: (lines[ev][0] || '')
 }));
 
-const prompt = 'You are designing light effects for an RGBA strobe light at a private Dota 2 LAN called Dreamhack Skyrup. '
+const prompt = 'You are designing light effects for an RGBA strobe light at a private Dota 2 LAN called Dreamhack Limhamn. '
   + 'For each game event below, design 2-3 light VARIANTS so the same event never looks identical twice. '
   + 'Variants of one event should feel like siblings: same color family and mood, but different pattern/tempo/intensity.'
   + '\n\nDesign principles:'

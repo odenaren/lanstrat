@@ -128,7 +128,7 @@ const server = http.createServer(async (req, res) => {
       const key = process.env.ANTHROPIC_API_KEY;
       if (!key) return send(res, 503, { error: 'ANTHROPIC_API_KEY saknas i .env' });
       const n = Math.min(Math.max(count || 8, 1), 15);
-      const prompt = 'You write short SPOKEN lines for an esports announcer at a private Dota 2 LAN called Dreamhack Skyrup. '
+      const prompt = 'You write short SPOKEN lines for an esports announcer at a private Dota 2 LAN called Dreamhack Limhamn. '
         + 'The lines are read aloud by a deep-voiced caster - write for the EAR: 4-15 words each, TI grand final energy, '
         + 'punctuation for pacing (ellipses for pauses, dashes for beats, occasional CAPS for ONE emphasized word). Vary the energy and angle between lines.'
         + '\n\nEVENT NAME: ' + event

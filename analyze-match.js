@@ -126,7 +126,7 @@ const NOTABLE_ITEMS = ['rapier','hand_of_midas','black_king_bar','ultimate_scept
   try { history = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8')); } catch(e) {}
   const recentAngles = history.slice(-4).flatMap(h => h.angles || []);
 
-  const prompt = 'You are writing the post-match segment for an esports broadcast at a private Dota 2 LAN (Dreamhack Skyrup). '
+  const prompt = 'You are writing the post-match segment for an esports broadcast at a private Dota 2 LAN (Dreamhack Limhamn). '
     + 'Three voices on the panel: HOST (curious, guides the conversation, asks real questions, occasionally challenges), '
     + 'ANALYST1 (female, the strategic mind: big picture, momentum, macro decisions, what the teams were TRYING to do) and '
     + 'ANALYST2 (male, the numbers guy: stats, item timings, minute marks, gold curves — grounds every claim in data). '
@@ -135,7 +135,7 @@ const NOTABLE_ITEMS = ['rapier','hand_of_midas','black_king_bar','ultimate_scept
     + '\n\nStudy the match data and find what is GENUINELY remarkable about THIS match. Let the data decide the story — '
     + 'the gold advantage curve shows how the game actually swung, minute by minute. Do not force any particular statistic '
     + 'into the conversation; pick the 2-3 threads that matter most in this specific game.'
-    + '\n\nIDENTITY RULES: Players with a "name" field are OUR crew (Dreamhack Skyrup regulars) — always refer to them '
+    + '\n\nIDENTITY RULES: Players with a "name" field are OUR crew (Dreamhack Limhamn regulars) — always refer to them '
     + 'by that nickname (their hero can be mentioned alongside). Players WITHOUT a name are opponents — refer to them '
     + 'ONLY by hero name, never invent names for them. The "dhs_team" field tells you which side is ours; the recap is '
     + 'for OUR crowd, so our team is the emotional center of the story regardless of who won.'

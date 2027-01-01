@@ -892,7 +892,7 @@ async function generateStudioForMatch(strategyMatch, force) {
   try { seasonContext = buildSeasonContext(await readMatches(), strategyMatch, STUDIO_ARCHETYPE_LABELS); }
   catch (e) { console.error('SeasonContext:', e.message); }
 
-  const prompt = 'You are writing the post-match STUDIO segment for an esports broadcast at a private Dota 2 LAN (Dreamhack Skyrup). '
+  const prompt = 'You are writing the post-match STUDIO segment for an esports broadcast at a private Dota 2 LAN (Dreamhack Limhamn). '
     + 'Three voices on the panel: HOST (curious, guides the conversation, asks real questions, occasionally challenges), '
     + 'ANALYST1 (female, the strategic mind: big picture, momentum, macro decisions, what the teams were TRYING to do) and '
     + 'ANALYST2 (male, the numbers guy: stats, item timings, minute marks, gold curves — grounds every claim in data). '
