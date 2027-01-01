@@ -3864,6 +3864,28 @@ function recordLiveSample(alias, match, hud, s) {
     arr.push([s.clock, hud.duel.me, hud.duel.shadow ? null : hud.duel.them]);
   });
 }
+// ── KILL STREAKS TILL CASTERN (laneight, 2027-01-01) ─────────────────────────────────
+// GSI visar bara den egna spelarens kill_streak. Castern kors pa EN dator, sa den hamtar
+// allas harifran. Bara truppens spelare kommer med (alias via Steam-konto). Ingen strat kravs.
+// Bara minne. Id:t ar tidsbaserat sa att det fortsatter oka aven efter en omstart.
+const gsiStreak = {}; // alias -> senast sedda kill_streak
+let streakEvents = [], streakLastId = 0; // { id, alias, streak, rose, clock }
+function trackStreak(alias, body) {
+  const now = body.player && body.player.kill_streak;
+  if (typeof now !== 'number' || !body.map || body.map.game_state !== 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS') return;
+  const prev = gsiStreak[alias];
+  gsiStreak[alias] = now;
+  if (prev === undefined || now <= prev) return; // forsta tecknet efter omstart raknas inte som nya kills
+  streakLastId = Math.max(streakLastId + 1, Date.now());
+  streakEvents.push({ id: streakLastId, alias, streak: now, rose: now - prev, clock: body.map.clock_time || 0 });
+  if (streakEvents.length > 50) streakEvents.shift();
+}
+app.get('/api/streaks', (req, res) => {
+  const after = Number(req.query.after) || 0;
+  res.json({ lastId: streakLastId, events: streakEvents.filter(e => e.id > after),
+    players: Object.keys(gsiSeenAt).filter(a => Date.now() - gsiSeenAt[a] < 75000) });
+});
+
 app.get('/api/live', async (req, res) => {
   try {
     const now = Date.now(), all = await readMatches();
@@ -4075,6 +4097,7 @@ app.post('/api/gsi', async (req, res) => {
     }
 
     diag.gsi(body.player && body.player.steamid, state, body.map && body.map.matchid);
+    if (gAlias) trackStreak(gAlias, body);
     if (gAlias) gsiSeenAt[gAlias] = Date.now(); // live-raden: Dota ar igang -> visa prick aven utan match
 
     // Matchslut -> lanka automatiskt och visa utmaningsutfallen (se autoLinkMatch)
