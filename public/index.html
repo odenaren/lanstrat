@@ -945,6 +945,14 @@ function renderHome() {
     cpBtn.textContent = cpPool.length > 0 ? '↻ Ny utmaningspool' : '🎯 Generera utmaningspool';
     cpBtn.onclick = (function(idx){ return function(){ generateChallengePool(idx); }; })(i);
     cpSection.appendChild(cpBtn);
+    if(cpPool.length > 0) {
+      var cpDel = document.createElement('button');
+      cpDel.className = 'challenge-gen-btn';
+      cpDel.style.marginTop = '6px';
+      cpDel.textContent = '✕ Ta bort utmaningspool';
+      cpDel.onclick = (function(idx){ return function(){ removeChallengePool(idx); }; })(i);
+      cpSection.appendChild(cpDel);
+    }
     card.appendChild(cpSection);
     grid.appendChild(card);
   });
@@ -1303,6 +1311,16 @@ async function generateChallengePool(playerIdx) {
     alert('Kunde inte generera utmaningspool: ' + err.message);
     if(btn) { btn.disabled = false; btn.textContent = players[playerIdx].challengePool ? '↻ Ny utmaningspool' : '🎯 Generera utmaningspool'; }
   }
+}
+
+async function removeChallengePool(playerIdx) {
+  var p = players[playerIdx];
+  if(!confirm('Ta bort utmaningspoolen för ' + p.name + '? Den vanliga poolen påverkas inte.')) return;
+  try {
+    await apiFetch('/players/' + encodeURIComponent(p.name) + '/challenge-pool', {method:'PUT', body:JSON.stringify({challengePool: []})});
+    p.challengePool = [];
+    renderHome();
+  } catch(err) { alert('Kunde inte ta bort utmaningspoolen: ' + err.message); }
 }
 
 // ===================== PICKER =====================
