@@ -25,6 +25,7 @@ input{width:100%;accent-color:var(--gold)}
 <main>
   <h1>Castern i hörlurarna</h1>
   <p>Tryck på Lyssna och låt fliken vara öppen medan du spelar. Ljudet hörs tillsammans med Dota.</p>
+  <p id="who"></p>
   <button id="btn">Lyssna</button>
   <div id="status" role="status">Avstängt</div>
   <label>Volym <input id="vol" type="range" min="0" max="100" value="70"></label>
@@ -39,6 +40,11 @@ let on = false, es = null, retry = null, queue = [], playing = false, current = 
 
 try { vol.value = localStorage.getItem('casterVol') || 70; } catch (e) {}
 vol.oninput = () => { if (gain) gain.gain.value = vol.value / 100; try { localStorage.setItem('casterVol', vol.value); } catch (e) {} };
+
+// Vem du ar valjs pa Nu-sidan. Servern skickar da bara castern for matchen du sjalv spelar
+let me = '';
+try { me = localStorage.getItem('dhsMe') || ''; } catch (e) {}
+document.getElementById('who').textContent = me ? 'Du är ' + me + '. Du hör bara castern för din egen match.' : 'Välj vem du är på Nu-sidan och ladda om här, annars hör du castern även för andras matcher.';
 
 function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = cls || ''; }
 
@@ -82,7 +88,7 @@ async function playNext() {
 function connect() {
   clearTimeout(retry);
   if (!on) return;
-  es = new EventSource('/api/caster-stream');
+  es = new EventSource('/api/caster-stream?me=' + encodeURIComponent(me));
   es.onopen = () => setStatus('Ansluten. Väntar på castern.', 'ok');
   es.onmessage = e => {
     const sound = load(JSON.parse(e.data).id);

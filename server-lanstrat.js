@@ -3905,15 +3905,23 @@ function recordLiveSample(alias, match, hud, s) {
 // allas harifran. Bara truppens spelare kommer med (alias via Steam-konto). Ingen strat kravs.
 // Bara minne. Id:t ar tidsbaserat sa att det fortsatter oka aven efter en omstart.
 const gsiStreak = {}; // alias -> senast sedda kill_streak
-let streakEvents = [], streakLastId = 0; // { id, alias, streak, rose, clock }
+let streakEvents = [], streakLastId = 0; // { id, alias, matchId, streak, rose, clock }
+// Vilken Dota-match varje spelare ar i just nu, sa castern for en match inte hors i en annan
+const gsiDotaMatch = {}; // alias -> { id, at }
+function dotaMatchOf(alias) {
+  const g = gsiDotaMatch[alias];
+  return g && Date.now() - g.at < 75000 ? g.id : '';
+}
 function trackStreak(alias, body) {
+  const matchId = body.map && body.map.matchid && String(body.map.matchid) !== '0' ? String(body.map.matchid) : '';
+  gsiDotaMatch[alias] = { id: matchId, at: Date.now() };
   const now = body.player && body.player.kill_streak;
   if (typeof now !== 'number' || !body.map || body.map.game_state !== 'DOTA_GAMERULES_STATE_GAME_IN_PROGRESS') return;
   const prev = gsiStreak[alias];
   gsiStreak[alias] = now;
   if (prev === undefined || now <= prev) return; // forsta tecknet efter omstart raknas inte som nya kills
   streakLastId = Math.max(streakLastId + 1, Date.now());
-  streakEvents.push({ id: streakLastId, alias, streak: now, rose: now - prev, clock: body.map.clock_time || 0 });
+  streakEvents.push({ id: streakLastId, alias, matchId, streak: now, rose: now - prev, clock: body.map.clock_time || 0 });
   if (streakEvents.length > 50) streakEvents.shift();
 }
 app.get('/api/streaks', (req, res) => {
@@ -3932,6 +3940,7 @@ let casterAudioId = 0;
 app.get('/api/caster-stream', (req, res) => {
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no' });
   res.write(':\n\n');
+  res.casterAlias = String(req.query.me || ''); // "Jag ar" fran Nu-sidan, tomt = hor allt
   casterListeners.add(res);
   const beat = setInterval(() => res.write(':\n\n'), 20000); // haller anslutningen oppen genom proxyn
   res.on('close', () => { clearInterval(beat); casterListeners.delete(res); });
@@ -3941,7 +3950,13 @@ app.post('/api/caster-audio', express.raw({ type: 'audio/mpeg', limit: '2mb' }),
   casterAudioId = Math.max(casterAudioId + 1, Date.now());
   casterAudio.set(String(casterAudioId), req.body);
   if (casterAudio.size > 12) casterAudio.delete(casterAudio.keys().next().value);
-  for (const l of casterListeners) l.write('data: {"id":"' + casterAudioId + '"}\n\n');
+  // Den som sjalv spelar en annan Dota-match ska inte hora den har castern
+  const match = String(req.query.match || '');
+  for (const l of casterListeners) {
+    const own = dotaMatchOf(l.casterAlias);
+    if (match && own && own !== match) continue;
+    l.write('data: {"id":"' + casterAudioId + '"}\n\n');
+  }
   res.json({ listeners: casterListeners.size });
 });
 app.get('/api/caster-audio/:id', (req, res) => {
