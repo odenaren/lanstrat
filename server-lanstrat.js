@@ -3286,6 +3286,7 @@ async function autoLinkMatch(matchId, odId, steamid64) {
   if (Date.now() - new Date(match.createdAt).getTime() > 4 * 60 * 60 * 1000) { console.log('[auto-lank] Hoppar over — match ' + matchId + ' ar aldre an 4 h'); return; }
   if (!(alias in (match.currentDraft || match.draft || {}))) { console.log('[auto-lank] Hoppar over — ' + alias + ' finns inte i planen for ' + matchId); return; }
   if (match.openDotaMatchId && String(match.openDotaMatchId) !== String(odId)) { console.log('[auto-lank] Hoppar over — ' + matchId + ' ar redan lankad till ' + match.openDotaMatchId); return; }
+  if (!match.openDotaMatchId && match.pendingOpenDotaId && String(match.pendingOpenDotaId) !== String(odId)) { console.log('[auto-lank] Hoppar over — ' + matchId + ' vantar redan pa ' + match.pendingOpenDotaId); return; }
   console.log('[auto-lank] Matchslut for ' + matchId + ' (OpenDota ' + odId + ') via ' + alias + ' — hamtar');
   if (!match.openDotaMatchId && String(match.pendingOpenDotaId || '') !== String(odId)) {
     match.pendingOpenDotaId = String(odId); // parsningsbevakningen lankar den om OpenDota ar sen (eller servern startas om)
@@ -3683,7 +3684,9 @@ async function resolveLiveMatch(alias, dotaMatchId, team, state) {
     .filter(m => m.createdAt && m.mode !== 'auto' && now - new Date(m.createdAt).getTime() < 4 * 60 * 60 * 1000 && matchIncludesAlias(m, alias))
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
   // Redan lankad till en ANNAN Dota-match -> spelaren spelar nagot utan strat nu
-  if (!cand || (cand.openDotaMatchId && dotaMatchId && dotaMatchId !== '0' && String(cand.openDotaMatchId) !== String(dotaMatchId))) return null;
+  // (pendingOpenDotaId: fardigspelad men OpenDota ar sen — annars kapas straten nar nagon tittar pa en annan match, 2027-01-02)
+  const candOd = cand && (cand.openDotaMatchId || cand.pendingOpenDotaId);
+  if (!cand || (candOd && dotaMatchId && dotaMatchId !== '0' && String(candOd) !== String(dotaMatchId))) return null;
   if (key && GSI_LOCK_STATES.test(state || '')) {
     gsiBinding[key] = cand.id;
     console.log('[GSI] Dota-match ' + key + ' kopplad till ' + cand.id + ' (' + (cand.name || '') + ') via ' + alias);
