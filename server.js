@@ -2393,6 +2393,23 @@ function requestOpenDotaParse(openDotaMatchId) {
     .catch(e => console.error('[OD] Parse-begaran misslyckades for ' + openDotaMatchId + ':', e.message));
 }
 
+// AI-anropet kan falla pa ett enstaka fel — da stod hela laget utan utmaningar (2027-01-02). Upp till 3 forsok.
+async function generateChallengesWithRetry(matchId) {
+  for (let i = 1; i <= 3; i++) {
+    try { return await generateChallengesForMatch(matchId); }
+    catch (e) { console.error('[Utmaning] Forsok ' + i + ' av 3 misslyckades for ' + matchId + ': ' + e.message); }
+    if (i < 3) await new Promise(r => setTimeout(r, 8000));
+  }
+}
+// Vid start: fyll i farska strater som saknar utmaningar (misslyckat anrop eller omstart mitt i genereringen)
+setTimeout(async () => {
+  try {
+    const todo = (await readMatches()).filter(m => m.mode !== 'auto' && Date.now() - new Date(m.createdAt).getTime() < 60 * 60 * 1000
+      && !(m.challenges && m.challenges.length) && !m.openDotaMatchId && !m.pendingOpenDotaId && Object.keys(m.draft || {}).length);
+    for (const m of todo) { console.log('[Utmaning] Fyller i saknade utmaningar for ' + m.id); await generateChallengesWithRetry(m.id); }
+  } catch (e) { console.error('[Utmaning] Ifyllnad vid start:', e.message); }
+}, 5000);
+
 async function generateChallengesForMatch(matchId) {
   const matches = await readMatches();
   const match = matches.find(m => m.id === matchId);
@@ -3004,7 +3021,7 @@ app.post('/api/matches', async (req, res) => {
     const spokenText = match.hypeSpoken || match.hype;
     if (spokenText) generateHypeAudio(match.id, spokenText).catch(e => console.error('Hype TTS:', e.message));
     // Generera personliga utmaningar i bakgrunden — klart innan TV:n nar utmaningsskarmen
-    generateChallengesForMatch(match.id).catch(e => console.error('Utmaningar:', e.message));
+    generateChallengesWithRetry(match.id);
     res.json(match);
   } catch(e) { res.status(500).json({ error: e.message }); }
 });
