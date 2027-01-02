@@ -3569,10 +3569,10 @@ function parsePlayerItemTimings(itemsText, alias) {
       // [^\n]*? (icke-girigt, valfri text pa raden) i stallet for [^\n(]* sa att
       // en motivering som sjalv innehaller parenteser inte tyst faller bort ur
       // parsningen — anta aldrig att AI-texten alltid ar perfekt formaterad.
-      const re = /\*\*([^*]+)\*\*[^\n]*?\(senast minut (\d+)\)/gi;
+      const re = /\*\*([^*]+)\*\*([^\n]*?)\(senast minut (\d+)\)/gi;
       let m;
       while ((m = re.exec(section))) {
-        timings.push({ item: m[1].trim(), minute: parseInt(m[2], 10) });
+        timings.push({ item: m[1].trim(), minute: parseInt(m[3], 10), why: m[2].replace(/^[\s\-–—:]+/, '').trim() });
       }
       return timings;
     }
@@ -3586,6 +3586,24 @@ function ownedItemKeys(gsiItems) {
     if (it && it.name && it.name !== 'empty') owned.add(String(it.name).replace(/^item_/, ''));
   });
   return owned;
+}
+// NASTA ITEM VID DOD (2027-01-02): planen visas i borjan och gloms sedan — nar spelaren ar dod finns tid att lasa.
+// Hogst var tredje minut per spelare. Hoppar over det som redan ar inbyggt i ett storre item, grundskor nar
+// spelaren har andra skor, och billiga lane-item som ar mer an 10 min forsenade (oftast salda).
+const DEATH_TIP_MS = 3 * 60 * 1000;
+const BASE_BOOTS = ['power_treads', 'phase_boots', 'arcane_boots', 'tranquil_boots'];
+const ALL_BOOTS = BASE_BOOTS.concat(['travel_boots', 'travel_boots_2', 'guardian_greaves', 'boots_of_bearing']);
+function nextPlanItem(timings, ownedKeys, clockSeconds, nameMap, rawItems) {
+  const have = new Set();
+  const add = k => { if (!k || have.has(k)) return; have.add(k); ((rawItems[k] || {}).components || []).forEach(add); };
+  ownedKeys.forEach(add);
+  return timings.find(t => {
+    const key = nameMap[t.item.toLowerCase()];
+    if (!key || have.has(key)) return false;
+    if (BASE_BOOTS.includes(key) && ALL_BOOTS.some(b => ownedKeys.has(b))) return false;
+    const cost = (rawItems[key] || {}).cost;
+    return !(cost && cost < 1000 && clockSeconds / 60 > t.minute + 10);
+  }) || null;
 }
 // Paminnelsen ska komma i FORVAG, inte pa sjalva deadline-minuten — spelaren
 // behover marginal for att hinna spara guld och kopa itemet innan "senast minut
@@ -3721,6 +3739,7 @@ function gsiM(matchId) {
     accum: { bySide: {} },
     pregameAt: 0,
     itemTimings: {}, // alias -> parsade item-timings
+    deathTipAt: {}, // alias -> nar nasta item senast visades
     reservPushed: {},
     itemsGenerating: false
   });
@@ -4425,9 +4444,21 @@ app.post('/api/gsi', async (req, res) => {
             const clockSeconds = (body.map && body.map.clock_time) || 0;
             const due = dueReminders(timings, owned, clockSeconds, nameMap, gsiRemindedItems, liveId, alias);
             due.forEach(t => {
-              if (tipsEnabled(prefPlayer, 'itemTipsEnabled')) pushOverlay(alias, 'item-reminder', 'Itemtips', 'Nasta item i planen: ' + t.item);
+              if (tipsEnabled(prefPlayer, 'itemTipsEnabled')) pushOverlay(alias, 'item-reminder', 'Nästa item: ' + t.item, t.why || '');
               console.log('[GSI] Itemparminnelse:', alias, '->', t.item);
             });
+            // Dod: visa nasta item med motivering tills spelaren lever igen (se nextPlanItem)
+            if (due.length) ms.deathTipAt[alias] = now;
+            const respawn = body.hero && body.hero.alive === false ? Number(body.hero.respawn_seconds) || 0 : 0;
+            if (respawn >= 6 && now - (ms.deathTipAt[alias] || 0) >= DEATH_TIP_MS && tipsEnabled(prefPlayer, 'itemTipsEnabled')) {
+              const rawItems = await itemConstants().then(c => c.raw).catch(() => ({}));
+              const next = nextPlanItem(timings, owned, clockSeconds, nameMap, rawItems);
+              if (next) {
+                ms.deathTipAt[alias] = now;
+                pushOverlay(alias, 'item-reminder', 'Nästa item: ' + next.item + ' (senast minut ' + next.minute + ')', next.why || '', Math.min(30000, Math.max(8000, respawn * 1000)));
+                console.log('[GSI] Nasta item vid dod:', alias, '->', next.item);
+              }
+            }
           }
 
           // ── Utmaningspaminnelser (samma for vanlig OCH omvand strategi):
