@@ -261,14 +261,16 @@ function render(){
     b.onclick = function(){ picked = x.id; history.replaceState(null, '', '/live?id=' + encodeURIComponent(x.id)); poll(); }; tabs.appendChild(b);
   });
   document.getElementById('mname').textContent = m && data.matches.length < 2 ? m.name : '';
+  main.style.minHeight = main.offsetHeight + 'px'; // en tom sida gar inte att scrolla, da hoppade den till toppen
   main.textContent = ''; hovering = false;
-  if(!m){ main.appendChild(el('section', 'card full', 'Ingen match än. Sidan startar av sig själv när en strat finns och matchen börjar.')); return; }
+  if(!m){ main.style.minHeight = ''; main.appendChild(el('section', 'card full', 'Ingen match än. Sidan startar av sig själv när en strat finns och matchen börjar.')); return; }
   var inner = main.clientWidth - 2 * parseFloat(getComputedStyle(main).paddingLeft), one = window.innerWidth <= 980;
   main.appendChild(scoreCard(m));
   main.appendChild(killCard(m, one ? inner - 38 : (inner - 16) * 7 / 12 - 38));
   main.appendChild(teamCard(m));
   main.appendChild(duelCard(m, one ? inner - 38 : (inner - 16) / 2 - 38));
   main.appendChild(chCard(m));
+  main.style.minHeight = '';
 }
 var busy = false;
 async function poll(){
