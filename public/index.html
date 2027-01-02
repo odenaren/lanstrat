@@ -1553,13 +1553,14 @@ async function generateStrategy() {
     var pn = normalizePlayer(p.name);
     var w = 0, l = 0, wonOn = {}, lostOn = {}, results = [];
     memoryMatches.forEach(function(m){
-      if(!m.result) return;
+      var res = effResult(m); // matchResult satts av autolankningen, result bara for hand
+      if(!res) return;
       var d = m.currentDraft || m.draft || {};
       var key = Object.keys(d).find(function(k){ return normalizePlayer(k) === pn; });
       if(!key) return;
       var hero = d[key];
-      results.push(m.result);
-      if(m.result === 'win'){ w++; if(hero) wonOn[hero] = (wonOn[hero]||0)+1; }
+      results.push(res);
+      if(res === 'win'){ w++; if(hero) wonOn[hero] = (wonOn[hero]||0)+1; }
       else { l++; if(hero) lostOn[hero] = (lostOn[hero]||0)+1; }
     });
     var streak = 0, sType = null;
