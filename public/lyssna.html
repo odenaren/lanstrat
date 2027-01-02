@@ -44,7 +44,7 @@ vol.oninput = () => { if (gain) gain.gain.value = vol.value / 100; try { localSt
 // Vem du ar valjs pa Nu-sidan. Servern skickar da bara castern for matchen du sjalv spelar
 let me = '';
 try { me = localStorage.getItem('dhsMe') || ''; } catch (e) {}
-document.getElementById('who').textContent = me ? 'Du är ' + me + '. Du hör bara castern för din egen match.' : 'Välj vem du är på Nu-sidan och ladda om här, annars hör du castern även för andras matcher.';
+document.getElementById('who').textContent = me ? 'Du är ' + me + '. Castern pratar om alla matcher som pågår.' : 'Castern pratar om alla matcher som pågår.';
 
 function setStatus(text, cls) { statusEl.textContent = text; statusEl.className = cls || ''; }
 

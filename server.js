@@ -4053,7 +4053,7 @@ app.get('/api/live', async (req, res) => {
         result: r && r.matched ? r : null, history: (L && L.duels[i]) || [] };
     }));
     out.match = { id: match.id, name: match.name || 'Strat', gameNumber: match.gameNumber || null, result: match.matchResult || match.result || null,
-      live: L ? { at: L.at, state: L.state, paused: L.paused, clock: L.clock, team: L.team, us: L.us, them: L.them, kills: L.kills, won: L.winTeam ? L.winTeam === L.team : null } : null, players, duels };
+      live: L ? { mid: L.mid || null, at: L.at, state: L.state, paused: L.paused, clock: L.clock, team: L.team, us: L.us, them: L.them, kills: L.kills, won: L.winTeam ? L.winTeam === L.team : null } : null, players, duels };
     res.json(out);
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
