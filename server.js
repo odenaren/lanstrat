@@ -27,9 +27,10 @@ app.use((req, res, next) => {
   next();
 });
 const SITE_PASSWORD = process.env.SITE_PASSWORD;
+const SITE_OPEN = true; // OPPET UNDER LAN:ET 2027-01-02 (Oskar): inget losenord alls. Satt till false efterat
 app.use((req, res, next) => {
   if (req.path === '/api/gsi') return next(); // Dota GSI klienten kan inte skicka Basic Auth, autentiseras via egen token istallet
-  if (!SITE_PASSWORD) return next();
+  if (SITE_OPEN || !SITE_PASSWORD) return next();
   const auth = req.headers.authorization || '';
   if (auth.startsWith('Basic ')) {
     const decoded = Buffer.from(auth.slice(6), 'base64').toString('utf8');
