@@ -331,6 +331,7 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
     <h2>Säsong</h2>
     <span style="color:var(--text-dim);font-size:13px">Statistik, arketyper &amp; matchhistorik — klicka på en match för detaljer &amp; itemtips</span>
   </div>
+  <div id="season-lan" style="margin-bottom:20px"></div>
   <div id="season-od-top"></div>
   <div class="section-title">Senaste matcherna</div>
   <div id="history-list" class="history-grid"></div>
@@ -387,6 +388,7 @@ tr.stat-click:hover{background:rgba(44,224,224,.06);}
     <button class="btn btn-ghost" onclick="detailBack()">← Säsong</button>
     <h2 id="detail-title">Match</h2>
     <span id="detail-date" style="color:var(--text-dim);font-size:13px"></span>
+    <button id="lan-toggle-btn" class="btn btn-ghost" style="font-size:12px;padding:5px 10px"></button>
     <button id="league-toggle-btn" class="btn btn-ghost" style="display:none;font-size:12px;padding:5px 10px" onclick=""></button>
   </div>
   <div class="detail-layout">
@@ -789,6 +791,16 @@ let currentMatchData = null;
 
 function escCh(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
 // Dueller: match.duels (alla spelare, 2026-12-13) eller aldre match.duel (en duell)
+// Raknas matchen i LAN-statistiken? Samma regel och LAN_START som i server.js
+var LAN_START = Date.parse('2027-01-02T05:00:00Z');
+function lanCounts(m){ return m.lanCounts === true || (m.lanCounts === undefined && m.mode !== 'auto'); }
+function isLanMatch(m){ return lanCounts(m) && new Date(m.createdAt).getTime() >= LAN_START; }
+async function setLanCounts(id, on, done) {
+  try { await apiFetch('/matches/'+id+'/lan-counts', {method:'PUT', body:JSON.stringify({lanCounts:on})}); }
+  catch(e) { alert('Kunde inte ändra: ' + e.message); }
+  done();
+}
+function lanToggleText(m){ return lanCounts(m) ? 'Räkna inte i LAN:et' : 'Räkna i LAN:et'; }
 function matchDuelsClient(m){ return Array.isArray(m && m.duels) ? m.duels : (m && m.duel ? [m.duel] : []); }
 function matchDuelResultsClient(m){ return Array.isArray(m && m.duelResults) ? m.duelResults : (m && m.duelResult ? [m.duelResult] : []); }
 
@@ -1561,7 +1573,7 @@ async function generateStrategy() {
   // Announcern: VINKELN slumpas av koden (AI:n konvergerar mot samma vinklar om den sjalv "varierar"),
   // samma vinkel inte tva av de tre senaste matcherna. Stor announcer bara nar det finns en story.
   var maxStreak = seasonStats.reduce(function(a, s){ return Math.max(a, s.streak || 0); }, 0);
-  var hypeIsBig = gameNo === 1 || maxStreak >= 3 || gameNo % 5 === 0;
+  var hypeIsBig = recentMatches.filter(isLanMatch).length === 0 || maxStreak >= 3 || gameNo % 5 === 0;
   var HYPE_ANGLES = [
     { id:'svit', ok: maxStreak >= 2, text:'build it around one named player\'s current streak (see SASONGSFACIT).' },
     { id:'bevisa', ok: seasonStats.some(function(s){ return s.lostOn.length; }), text:'build it around one named player who has something to prove tonight.' },
@@ -2540,6 +2552,7 @@ async function loadNow() {
   var subTxt = cur.gameNumber ? ('Spel ' + cur.gameNumber) : '';
   if(cur.mode === 'pub') subTxt += (subTxt ? ' · ' : '') + 'Omvänd';
   if(!isActive) subTxt += (subTxt ? ' · ' : '') + 'Senaste matchen';
+  if(!lanCounts(cur)) subTxt += (subTxt ? ' · ' : '') + 'Räknas inte i LAN:et';
   sub.textContent = subTxt;
   htitle.appendChild(h2); if(subTxt) htitle.appendChild(sub);
   head.appendChild(htitle); head.appendChild(nowBadge(nowLiveLabel(cur, live)));
@@ -2553,7 +2566,8 @@ async function loadNow() {
   qa.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px';
   var b1 = document.createElement('button'); b1.className = 'btn btn-gold'; b1.textContent = 'Öppna matchvy'; b1.onclick = function(){ openDetail(cur.id); };
   var b2 = document.createElement('button'); b2.className = 'btn btn-ghost'; b2.textContent = 'Visa på TV'; b2.onclick = function(){ replayOnTv(cur.id); };
-  qa.appendChild(b1); qa.appendChild(b2);
+  var b3 = document.createElement('button'); b3.className = 'btn btn-ghost'; b3.textContent = lanToggleText(cur); b3.onclick = function(){ b3.disabled = true; setLanCounts(cur.id, !lanCounts(cur), loadNow); };
+  qa.appendChild(b1); qa.appendChild(b2); qa.appendChild(b3);
   card.appendChild(qa);
   el.appendChild(card);
   nowScoreSheet(matches, plist, el);
@@ -2564,18 +2578,23 @@ async function loadNow() {
 // Kvall = createdAt minus 6 h (sa matcher efter midnatt hor till kvallen innan). PUGGE = Tobbe/TOBBE.
 function nowAliasKey(a){ return /^tobbe$/i.test(a || '') ? 'PUGGE' : a; }
 function nowEveningKey(iso){ var d = new Date(new Date(iso).getTime() - 6 * 3600 * 1000); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-function nowScoreSheet(matches, plist, el){
-  var lan = matches.filter(function(m){ return m.createdAt && m.mode !== 'auto' && ((m.challenges && m.challenges.length) || matchDuelsClient(m).length); });
+// lanOnly = Sasong-sidans sammanstallning: hela LAN:et, utan kvallsval
+function nowScoreSheet(matches, plist, el, lanOnly){
+  var lan = matches.filter(function(m){ return m.createdAt && lanCounts(m) && (m.lanCounts === true || (m.challenges && m.challenges.length) || matchDuelsClient(m).length); });
+  if(lanOnly) lan = lan.filter(isLanMatch);
   if(!lan.length) return;
   var keys = [];
   lan.forEach(function(m){ var k = nowEveningKey(m.createdAt); if(keys.indexOf(k) < 0) keys.push(k); });
   keys.sort().reverse();
   var ev = (window._nowEvening && keys.indexOf(window._nowEvening) >= 0) ? window._nowEvening : keys[0];
-  var ms = lan.filter(function(m){ return nowEveningKey(m.createdAt) === ev; });
+  var whole = lanOnly || window._nowEvening === 'lan';
+  var ms = whole ? lan.filter(isLanMatch) : lan.filter(function(m){ return nowEveningKey(m.createdAt) === ev; });
+  var skipped = matches.filter(function(m){ return m.createdAt && m.lanCounts === false && (whole ? new Date(m.createdAt).getTime() >= LAN_START : nowEveningKey(m.createdAt) === ev); }).length;
   var rows = {}, pending = 0;
   function row(a){ a = nowAliasKey(a); return rows[a] || (rows[a] = { alias: a, played: 0, done: 0, wins: 0, chPts: 0, lv: [0, 0, 0], duelW: 0, duelN: 0 }); }
   ms.forEach(function(m){
-    var draft = m.currentDraft || m.draft || {};
+    var draft = m.currentDraft || m.draft;
+    if(!draft) { draft = {}; (m.players || []).forEach(function(p){ draft[p.name] = ''; }); } // auto-fangad match som raknas
     var linked = !!m.openDotaMatchId;
     if(!linked) pending++;
     var res = m.matchResult || m.result;
@@ -2604,12 +2623,13 @@ function nowScoreSheet(matches, plist, el){
   top.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px';
   var h = document.createElement('div');
   h.style.cssText = 'font-family:Rajdhani,sans-serif;font-size:15px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--gold)';
-  h.textContent = 'Poängunderlag — kvällen';
+  h.textContent = lanOnly ? 'LAN-sammanställning' : 'Poängunderlag — ' + (whole ? 'hela LAN:et' : 'kvällen');
   top.appendChild(h);
-  if(keys.length > 1) {
+  if(!lanOnly) {
     var sel = document.createElement('select');
     sel.style.cssText = 'background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:4px 8px;border-radius:4px;font-size:12px';
-    keys.forEach(function(k){ var o = document.createElement('option'); o.value = k; o.textContent = k; if(k === ev) o.selected = true; sel.appendChild(o); });
+    keys.forEach(function(k){ var o = document.createElement('option'); o.value = k; o.textContent = k; if(k === ev && !whole) o.selected = true; sel.appendChild(o); });
+    var oLan = document.createElement('option'); oLan.value = 'lan'; oLan.textContent = 'Hela LAN:et'; if(whole) oLan.selected = true; sel.appendChild(oLan);
     sel.onchange = function(){ window._nowEvening = sel.value; loadNow(); };
     top.appendChild(sel);
   }
@@ -2635,7 +2655,7 @@ function nowScoreSheet(matches, plist, el){
   var note = document.createElement('div');
   note.style.cssText = 'font-size:11px;color:var(--text-dim);margin-top:8px;line-height:1.5';
   note.textContent = 'Utmaning = summan av klarade nivåer (nivå 1 = 1, nivå 2 = 2, nivå 3 = 3). Dueller = vunna av avgjorda, skuggdueller inräknade. '
-    + 'Bara länkade matcher räknas' + (pending ? ' — ' + pending + ' match' + (pending > 1 ? 'er' : '') + ' väntar (visas som +N under Matcher)' : '') + '. Appen räknar ingen totalpoäng.';
+    + 'Bara länkade matcher räknas' + (pending ? ' — ' + pending + ' match' + (pending > 1 ? 'er' : '') + ' väntar (visas som +N under Matcher)' : '') + '.' + (skipped ? ' ' + skipped + ' match' + (skipped > 1 ? 'er' : '') + ' räknas inte i LAN:et.' : '') + ' Appen räknar ingen totalpoäng.';
   box.appendChild(note);
   el.appendChild(box);
 }
@@ -2691,6 +2711,7 @@ async function loadHistory() {
     var autoBadge = m.mode==='auto'
       ? ' <span title="Auto-upptäckt av den nattliga OpenDota-scannen — ingen strategi/briefing skapades" style="font-size:10px;background:rgba(52,152,219,.15);border:1px solid #3498db88;color:#3498db;padding:1px 6px;border-radius:3px;vertical-align:middle">🌙 AUTO-FÅNGAD</span>'
       : '';
+    if(m.lanCounts===false) autoBadge += ' <span style="font-size:10px;background:var(--surface2);border:1px solid var(--border);color:var(--text-dim);padding:1px 6px;border-radius:3px;vertical-align:middle">RÄKNAS INTE</span>';
     const el=document.createElement('div');
     el.className='match-entry';
     el.innerHTML=`
@@ -2900,6 +2921,10 @@ async function loadStats() {
     el.innerHTML = '<div style="color:var(--text-dim);text-align:center;padding:48px">Inga matcher att analysera ännu</div>';
     return;
   }
+  var lanEl = document.getElementById('season-lan');
+  lanEl.textContent = '';
+  nowScoreSheet(matches, players, lanEl, true);
+  matches = matches.filter(function(m){ return m.lanCounts !== false; }); // sidomatcher utanfor all statistik
   var total = matches.length;
   var wins = matches.filter(function(m){return effResult(m)==='win';}).length;
   var losses = matches.filter(function(m){return effResult(m)==='loss';}).length;
@@ -3260,6 +3285,10 @@ async function openDetail(id) {
   var date = new Date(m.createdAt).toLocaleString('sv-SE',{month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'});
   document.getElementById('detail-title').textContent = m.name||(m.players||[]).map(function(p){return p.name;}).join(' / ');
   document.getElementById('detail-date').textContent = date + (m.mode === 'pub' ? ' · ↩ Omvänd strategi — genererad från en redan låst draft' : '');
+
+  var lanBtn = document.getElementById('lan-toggle-btn');
+  lanBtn.textContent = lanToggleText(m); lanBtn.disabled = false;
+  lanBtn.onclick = function(){ lanBtn.disabled = true; setLanCounts(id, !lanCounts(m), function(){ openDetail(id); }); };
 
   var leagueToggleEl = document.getElementById('league-toggle-btn');
   if(leagueToggleEl) {

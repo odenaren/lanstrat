@@ -1501,6 +1501,21 @@ app.get('/api/pub/status', (req, res) => {
 });
 
 // Bygger Playbook-matchen for en pub-session nar bada topbar-sidorna ar avlasta.
+// ── LAN-RAKNING (2027-01-02) ─────────────────────────────────
+// 6-7 spelare pa plats: fem kor den officiella matchen, ovriga en egen vid sidan om.
+// lanCounts satts nar matchen skapas (minst 5 av vara = officiell) och kan andras for hand
+// i Playbook (PUT /lan-counts). Aldre matcher saknar faltet och raknas som forut; auto-fangade
+// raknas bara om nagon slar pa dem. LAN_START finns aven i index.html — hall dem lika.
+const LAN_START = Date.parse('2027-01-02T05:00:00Z');
+const LAN_TEAM_SIZE = 5;
+function countsForLan(m) { return m.lanCounts === true || (m.lanCounts === undefined && m.mode !== 'auto'); }
+// Matchnummer inom LAN:et — TV:ns valkomstsekvens spelas pa nummer 1, sa tester och
+// auto-fangade matcher fran fore LAN:et far inte ata upp det. Sidomatcher far aldrig nummer 1.
+function nextGameNumber(matches, counts) {
+  if (!counts) return Math.max(2, matches.length + 1);
+  return matches.filter(m => countsForLan(m) && new Date(m.createdAt).getTime() >= LAN_START).length + 1;
+}
+
 async function createPubMatch(sess, ownHeroes, enemyHeroes) {
   const idToName = await studioHeroes();
   const draft = {};
@@ -1535,10 +1550,12 @@ async function createPubMatch(sess, ownHeroes, enemyHeroes) {
 
   const allPlayers = await readPlayers();
   const matches = await readMatches();
+  const lanCounts = Object.keys(sess.players).length >= LAN_TEAM_SIZE;
   const match = {
     id: Date.now().toString(),
     createdAt: new Date().toISOString(),
-    gameNumber: matches.length + 1,
+    gameNumber: nextGameNumber(matches, lanCounts),
+    lanCounts: lanCounts,
     mode: 'pub',
     matchMode: 'season',
     name: name,
@@ -2945,11 +2962,14 @@ app.post('/api/matches', async (req, res) => {
   const { players, strategy, briefing, briefingEn, captainNotes, draft, name, wildcard, style, archetype, hype, hypeSpoken, hypeTagline, fightCard } = req.body;
   try {
     const matches = await readMatches();
-    const gameNumber = matches.length + 1;
+    const lanCounts = (players || []).length >= LAN_TEAM_SIZE;
+    const gameNumber = nextGameNumber(matches, lanCounts);
     const match = {
       id: req.body.id || Date.now().toString(),
       createdAt: new Date().toISOString(),
       gameNumber: gameNumber,
+      lanCounts: lanCounts,
+      excludeFromMemory: !lanCounts,
       matchMode: req.body.matchMode === 'season' ? 'season' : 'lan',
       name: name || '',
       briefing: briefing || '',
@@ -3374,6 +3394,19 @@ app.put('/api/matches/:id/archetype', async (req, res) => {
     if (!match) return res.status(404).json({ error: 'Not found' });
     match.archetype = req.body.archetype || null;
     match.archetypeGuessed = !!req.body.guessed;
+    await writeMatches(matches);
+    res.json(match);
+  } catch(e) { res.status(500).json({ error: e.message }); }
+});
+
+// Raknas matchen i LAN-statistiken? Halls aven utanfor AI:ns sasongsminne nar den inte gor det.
+app.put('/api/matches/:id/lan-counts', async (req, res) => {
+  try {
+    const matches = await readMatches();
+    const match = matches.find(m => m.id === req.params.id);
+    if (!match) return res.status(404).json({ error: 'Not found' });
+    match.lanCounts = !!req.body.lanCounts;
+    match.excludeFromMemory = !match.lanCounts;
     await writeMatches(matches);
     res.json(match);
   } catch(e) { res.status(500).json({ error: e.message }); }

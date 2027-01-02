@@ -130,11 +130,14 @@ Lokala scripts läser `.env` i repo-roten (skyddad av `.gitignore`). Prod-histor
   "openDotaMatchId": "sätts av write-match-links",
   "studioBinId": "JSONBin-bin med studioanalysens manifest (text + per-replik binId:n), satt vid generering",
   "challenges": [{ "alias": "ALIAS", "text": "sv", "metric": "OpenDota-fält", "op": ">=|<=", "value": 8 }],
-  "excludeFromMemory": false
+  "excludeFromMemory": false,
+  "lanCounts": true
 }
 ```
 
 Viktigt: `strategy` = originalet, bevaras alltid. Draftändringar efter bans **appendas** till `currentStrategy` som en `### Draftändring efter bans`-sektion — ersätt aldrig. Känd inkonsekvens: `result` (sätts manuellt) vs `matchResult` (sätts vid länkning) — kod som läser resultat ska prova båda.
+
+`lanCounts`: räknas matchen i LAN-statistiken? Sätts när matchen skapas (minst 5 av våra = ja), ändras med knappen i matchvyn/Nu-sidan. `false` = utanför all statistik och AI:ns minne. LAN:ets start är `LAN_START` i server.js OCH index.html — uppdatera båda inför nästa LAN. `gameNumber` räknas från LAN:ets start (nummer 1 = välkomstsekvensen på TV:n).
 
 ## Strategigenerering (index.html)
 
