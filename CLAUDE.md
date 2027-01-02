@@ -137,7 +137,7 @@ Lokala scripts läser `.env` i repo-roten (skyddad av `.gitignore`). Prod-histor
 
 Viktigt: `strategy` = originalet, bevaras alltid. Draftändringar efter bans **appendas** till `currentStrategy` som en `### Draftändring efter bans`-sektion — ersätt aldrig. Känd inkonsekvens: `result` (sätts manuellt) vs `matchResult` (sätts vid länkning) — kod som läser resultat ska prova båda.
 
-`lanCounts`: räknas matchen i LAN-statistiken? Sätts när matchen skapas (minst 5 av våra = ja), ändras med knappen i matchvyn/Nu-sidan. `false` = utanför all statistik och AI:ns minne. LAN:ets start är `LAN_START` i server.js OCH index.html — uppdatera båda inför nästa LAN. `gameNumber` räknas från LAN:ets start (nummer 1 = välkomstsekvensen på TV:n).
+`lanCounts`: räknas matchen i LAN-statistiken? Sätts när matchen skapas (minst 3 av våra = ja), ändras med knappen i matchvyn/Nu-sidan. `false` = utanför all statistik och AI:ns minne. LAN:ets start är `LAN_START` i server.js OCH index.html — uppdatera båda inför nästa LAN. `gameNumber` räknas från LAN:ets start (nummer 1 = välkomstsekvensen på TV:n).
 
 ## Strategigenerering (index.html)
 

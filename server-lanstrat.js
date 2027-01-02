@@ -1503,11 +1503,11 @@ app.get('/api/pub/status', (req, res) => {
 // Bygger Playbook-matchen for en pub-session nar bada topbar-sidorna ar avlasta.
 // ── LAN-RAKNING (2027-01-02) ─────────────────────────────────
 // 6-7 spelare pa plats: fem kor den officiella matchen, ovriga en egen vid sidan om.
-// lanCounts satts nar matchen skapas (minst 5 av vara = officiell) och kan andras for hand
+// lanCounts satts nar matchen skapas (minst 3 av vara = raknas) och kan andras for hand
 // i Playbook (PUT /lan-counts). Aldre matcher saknar faltet och raknas som forut; auto-fangade
 // raknas bara om nagon slar pa dem. LAN_START finns aven i index.html — hall dem lika.
 const LAN_START = Date.parse('2027-01-02T05:00:00Z');
-const LAN_TEAM_SIZE = 5;
+const LAN_MIN_PLAYERS = 3;
 function countsForLan(m) { return m.lanCounts === true || (m.lanCounts === undefined && m.mode !== 'auto'); }
 // Matchnummer inom LAN:et — TV:ns valkomstsekvens spelas pa nummer 1, sa tester och
 // auto-fangade matcher fran fore LAN:et far inte ata upp det. Sidomatcher far aldrig nummer 1.
@@ -1550,7 +1550,7 @@ async function createPubMatch(sess, ownHeroes, enemyHeroes) {
 
   const allPlayers = await readPlayers();
   const matches = await readMatches();
-  const lanCounts = Object.keys(sess.players).length >= LAN_TEAM_SIZE;
+  const lanCounts = Object.keys(sess.players).length >= LAN_MIN_PLAYERS;
   const match = {
     id: Date.now().toString(),
     createdAt: new Date().toISOString(),
@@ -2962,7 +2962,7 @@ app.post('/api/matches', async (req, res) => {
   const { players, strategy, briefing, briefingEn, captainNotes, draft, name, wildcard, style, archetype, hype, hypeSpoken, hypeTagline, fightCard } = req.body;
   try {
     const matches = await readMatches();
-    const lanCounts = (players || []).length >= LAN_TEAM_SIZE;
+    const lanCounts = (players || []).length >= LAN_MIN_PLAYERS;
     const gameNumber = nextGameNumber(matches, lanCounts);
     const match = {
       id: req.body.id || Date.now().toString(),
